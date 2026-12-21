@@ -1,0 +1,32 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{json,yml,yaml,props,csproj,slnx,xml}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.cs]
+csharp_style_namespace_declarations = file_scoped:warning
+csharp_using_directive_placement = outside_namespace
+dotnet_sort_system_directives_first = true
+# Noms en français : les analyseurs ne doivent pas réclamer des suffixes anglais.
+dotnet_diagnostic.CA1711.severity = none
+# Les règles de traduction de chaînes (ressources) ne s'appliquent pas : l'application est en français seulement.
+dotnet_diagnostic.CA1303.severity = none
+
+# Code généré par EF Core (migrations) : jamais modifié à la main, exclu des analyseurs.
+[**/Migrations/*.cs]
+generated_code = true
+
+# Tests : noms en phrases (Quatre_echecs_ne_bloquent_pas…), lisibles dans le rapport de tests.
+[tests/**.cs]
+dotnet_diagnostic.CA1707.severity = none

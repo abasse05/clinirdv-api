@@ -1,0 +1,31 @@
+using CliniRdv.Domaine.Audit;
+using CliniRdv.Domaine.Comptes;
+using CliniRdv.Domaine.Sessions;
+using Microsoft.EntityFrameworkCore;
+
+namespace CliniRdv.Infrastructure.Persistance;
+
+/// <summary>
+/// Unité de travail EF Core sur PostgreSQL. Une instance par requête HTTP (durée de vie « scoped ») :
+/// elle suit les entités chargées et écrit tous les changements en une transaction à <c>SaveChangesAsync</c>.
+/// Le mapping de chaque entité est dans <c>Configurations.cs</c>.
+/// </summary>
+public sealed class CliniRdvDbContext(DbContextOptions<CliniRdvDbContext> options) : DbContext(options)
+{
+    public DbSet<Utilisateur> Utilisateurs => Set<Utilisateur>();
+    public DbSet<SessionConnexion> Sessions => Set<SessionConnexion>();
+    public DbSet<JetonRafraichissement> JetonsRafraichissement => Set<JetonRafraichissement>();
+    public DbSet<TentativesConnexion> TentativesConnexion => Set<TentativesConnexion>();
+    public DbSet<EntreeAudit> JournalAudit => Set<EntreeAudit>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.ApplyConfigurationsFromAssembly(typeof(CliniRdvDbContext).Assembly);
+
+    /// <summary>Conventions globales : toutes les énumérations sont stockées en texte lisible (« Secretaire »), pas en entier.</summary>
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Properties<Role>().HaveConversion<string>().HaveMaxLength(20);
+        configurationBuilder.Properties<TypeAudit>().HaveConversion<string>().HaveMaxLength(30);
+        configurationBuilder.Properties<TypeEntite>().HaveConversion<string>().HaveMaxLength(30);
+    }
+}

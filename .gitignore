@@ -1,0 +1,20 @@
+# Construction
+bin/
+obj/
+out/
+publish/
+*.user
+*.suo
+.vs/
+.idea/
+
+# Résultats de tests
+TestResults/
+*.trx
+coverage*/
+
+# Secrets : jamais versionnés (user-secrets en développement, variables d'environnement ailleurs)
+.env
+.env.*
+!.env.example
+appsettings.*.local.json

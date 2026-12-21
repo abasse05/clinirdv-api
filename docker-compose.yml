@@ -1,0 +1,60 @@
+# Déploiement sur un VPS : PostgreSQL, migrations, puis API. Secrets dans .env (copier .env.example).
+#   docker compose up -d --build
+# L'API écoute sur 127.0.0.1:8080 seulement : le BFF Next.js tourne sur la même machine (ou rejoint ce réseau).
+# Pour l'exposer sur Internet, la placer derrière un reverse proxy TLS (Caddy, Nginx) : voir docs/hebergement.md.
+name: clinirdv
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: clinirdv
+      POSTGRES_USER: clinirdv
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?définir POSTGRES_PASSWORD dans .env}
+    volumes:
+      - donnees-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clinirdv -d clinirdv"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Applique les migrations puis s'arrête ; l'API ne démarre que s'il a réussi.
+  migrations:
+    image: clinirdv-api:${VERSION:-local}
+    build: .
+    command: ["migrer"]
+    restart: "no"
+    environment:
+      ConnectionStrings__CliniRdv: Host=postgres;Port=5432;Database=clinirdv;Username=clinirdv;Password=${POSTGRES_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    image: clinirdv-api:${VERSION:-local}
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ConnectionStrings__CliniRdv: Host=postgres;Port=5432;Database=clinirdv;Username=clinirdv;Password=${POSTGRES_PASSWORD}
+      Jwt__CleSignature: ${JWT_CLE_SIGNATURE:?définir JWT_CLE_SIGNATURE dans .env}
+      Bff__Cle: ${BFF_CLE:?définir BFF_CLE dans .env}
+      Bff__ClePrecedente: ${BFF_CLE_PRECEDENTE:-}
+      Demo__Activer: ${DEMO_ACTIVER:-false}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+    # Durcissement : système de fichiers en lecture seule, aucun privilège.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  donnees-postgres:
