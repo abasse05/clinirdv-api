@@ -1,5 +1,6 @@
 using CliniRdv.Domaine.Audit;
 using CliniRdv.Domaine.Comptes;
+using CliniRdv.Domaine.Medecins;
 using CliniRdv.Domaine.Regles;
 using CliniRdv.Domaine.Sessions;
 using Microsoft.EntityFrameworkCore;
@@ -21,8 +22,42 @@ internal sealed class ConfigurationUtilisateur : IEntityTypeConfiguration<Utilis
         // L'e-mail est stocké normalisé (minuscules) : un index unique simple suffit à l'unicité sans casse.
         b.HasIndex(u => u.Email).IsUnique();
         b.Property(u => u.EmpreinteMotDePasse).HasMaxLength(512);
+        // Fiche médecin rattachée : clé étrangère facultative, index unique (une fiche, au plus un compte ; PostgreSQL
+        // accepte plusieurs NULL dans un index unique). Restrict : une fiche n'est jamais supprimée sous un compte.
+        b.HasOne<Medecin>().WithMany().HasForeignKey(u => u.MedecinId).OnDelete(DeleteBehavior.Restrict);
+        b.HasIndex(u => u.MedecinId).IsUnique();
         // uint + IsRowVersion → colonne système xmin de PostgreSQL : jeton de concurrence optimiste.
         b.Property(u => u.Version).IsRowVersion();
+        // DerniereConnexion vit dans sa propre table (une ligne par compte, même clé), comme type possédé obligatoire :
+        // EF la charge avec le compte (jointure automatique) et crée la ligne en même temps que lui. Une connexion
+        // n'écrit donc que dans connexions_comptes : le xmin de la ligne utilisateurs (la version du compte) ne bouge pas.
+        b.Ignore(u => u.DerniereConnexion);
+        b.OwnsOne(u => u.Connexion, c =>
+        {
+            c.ToTable("connexions_comptes");
+            c.WithOwner().HasForeignKey("UtilisateurId");
+            c.HasKey("UtilisateurId");
+            c.Property<Guid>("UtilisateurId").HasColumnName("utilisateur_id");
+            c.Property(x => x.DerniereLe).HasColumnName("derniere_connexion");
+        });
+        b.Navigation(u => u.Connexion).IsRequired();
+    }
+}
+
+internal sealed class ConfigurationMedecin : IEntityTypeConfiguration<Medecin>
+{
+    public void Configure(EntityTypeBuilder<Medecin> b)
+    {
+        b.ToTable("medecins");
+        b.HasKey(m => m.Id);
+        b.Property(m => m.Nom).HasMaxLength(ReglesMedecin.NomMax);
+        b.Property(m => m.Prenoms).HasMaxLength(ReglesMedecin.PrenomsMax);
+        b.Property(m => m.Specialite).HasMaxLength(ReglesMedecin.SpecialiteMax);
+        b.Property(m => m.MotifInactivite).HasMaxLength(ReglesMedecin.MotifInactiviteMax);
+        // Horaires : collection d'objets valeur (type complexe d'EF Core 10), en jsonb dans la ligne. Une fiche se lit
+        // et s'écrit d'un bloc, et toute modification des horaires change le xmin de la ligne (concurrence).
+        b.ComplexCollection(m => m.Horaires, c => c.ToJson());
+        b.Property(m => m.Version).IsRowVersion();
     }
 }
 

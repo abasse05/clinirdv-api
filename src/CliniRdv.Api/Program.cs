@@ -1,6 +1,8 @@
 using CliniRdv.Api.Auth;
+using CliniRdv.Api.Comptes;
 using CliniRdv.Api.Demarrage;
 using CliniRdv.Api.Http;
+using CliniRdv.Api.Medecins;
 using CliniRdv.Api.Sante;
 using CliniRdv.Infrastructure;
 
@@ -42,6 +44,8 @@ app.UseAuthorization();                     // applique les politiques (401, 403
 
 app.MapperSante();
 app.MapperAuth();
+app.MapperMedecins();
+app.MapperComptes();
 
 await app.RunAsync();
 return 0;

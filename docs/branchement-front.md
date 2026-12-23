@@ -114,3 +114,88 @@ Corps : `{ "jetonRafraichissement": "…" }`. Pas d’`Authorization`.
 - [ ] Déconnexion : envoyer `{ jetonRafraichissement }`, ignorer la réponse, supprimer le cookie.
 - [ ] 403 `mot-de-passe-a-changer` : déjà géré par `proxy.ts` et `api()` (redirection vers `/nouveau-mot-de-passe`).
 - [ ] Mode démo : `AUTH_MODE=demo` côté front reste indépendant. Les comptes de démonstration de l’API (`Demo__Activer=true`) ont les mêmes e-mails et le même mot de passe (`Palmiers2026!`, temporaire `Baobab-4827` pour `m.kone@lespalmiers.ci`).
+
+## Lot 2 : médecins et comptes
+
+Routes relayées telles quelles par `relayerVersApi` (`app/api/medecins/**`, `app/api/comptes/**`). Les contrôles de forme du BFF (rôle, corps, `If-Match`) restent utiles, mais l’API les refait tous, dans l’ordre du cahier des charges.
+
+### Convention de version (If-Match / ETag)
+
+- Chaque fiche et chaque compte porte `version` (chaîne) et la réponse unitaire porte `ETag: "<version>"`.
+- Toute mutation exige `If-Match: "<version>"` : absent, faible (`W/"…"`), `*` ou multiple → 400 ; version qui ne correspond plus → 409 `urn:clinirdv:probleme:version-perimee`.
+- La version est la colonne système `xmin` de PostgreSQL : un nombre en chaîne (`"8042"`), opaque, à recopier tel quel.
+
+### Formes JSON
+
+`Medecin` (liste, fiche, création, modification) :
+
+```json
+{
+  "id": "0193f7a0-0000-7000-8000-000000000006",
+  "nom": "Ehui",
+  "prenoms": "Clarisse",
+  "specialite": "Médecine générale",
+  "actif": false,
+  "motifInactivite": "En congé",
+  "dateRetour": "2026-12-14",
+  "dureeCreneau": 30,
+  "horaires": [{ "jour": 1, "debut": "08:00", "fin": "12:00" }],
+  "utilisateurId": "01a2995e-7229-745b-96a9-8d781cc90387",
+  "version": "8030"
+}
+```
+
+`Compte` (liste, lecture, modification) :
+
+```json
+{
+  "id": "01a29a52-988b-7fc6-9a74-7cc423d3add0",
+  "nomComplet": "Dr Traoré Aminata",
+  "email": "a.traore@lespalmiers.ci",
+  "role": "Medecin",
+  "actif": true,
+  "derniereConnexion": "2026-12-21T20:37:14Z",
+  "desactiveLe": null,
+  "medecinId": "01a29a52-45e2-7429-bdaa-efb5392ce0d8",
+  "doitChangerMotDePasse": true,
+  "version": "8047"
+}
+```
+
+Création et réinitialisation : `{ "compte": Compte, "motDePasseTemporaire": "Acajou-3190" }`. **Le mot de passe temporaire n’apparaît que dans cette réponse** : le BFF le transmet au navigateur sans le journaliser ni le mettre en cache.
+
+`RdvAReprogrammer` (route `a-reprogrammer` et extension `rendezVous` du 409) : `{ id, debut, fin, motif, patient: { id, nom, prenoms, telephone }, medecin: { id } }`, triés par début.
+
+### Routes
+
+| Route | Rôles | Réponses |
+|---|---|---|
+| `GET /medecins` | tous | 200 `Medecin[]` (actifs et inactifs, triés par nom puis prénoms). Médecin : `[sa fiche]` ; compte Médecin sans fiche → 403. |
+| `GET /medecins/{id}` | tous | 200 + `ETag` · 400 id · 403 (Médecin : fiche d’un confrère) · 404. |
+| `POST /medecins` | Admin | 201 + `ETag` + `Location` · 400 « Saisie invalide » avec `errors.{champ}`. |
+| `PATCH /medecins/{id}` | Admin | 200 + `ETag` · 400 (id, `If-Match`, corps, `rdvConfirmes`, `errors`) → 404 → 409 `version-perimee` → 409 `rdv-a-reprogrammer` (extension `rendezVous`). Fiche inchangée : 200, même `ETag`, rien de journalisé. |
+| `GET /medecins/{id}/a-reprogrammer` | Secrétaire, Admin | 200 `RdvAReprogrammer[]` · 400 · 403 · 404. |
+| `GET /comptes`, `GET /comptes/{id}` | Admin | 200 (+ `ETag` pour un compte) · 400 · 404. Tri : actifs, puis Admin, Secrétaires, Médecins, puis nom sans « Dr ». |
+| `POST /comptes` | Admin | 201 `{ compte, motDePasseTemporaire }` + `ETag` + `Location` · 400 `errors` · 409 `email-pris` (`errors.email`) · 409 `etat-incompatible` (`errors.medecinId`). |
+| `PATCH /comptes/{id}` | Admin | `{ role, medecinId? }` ou `{ actif }`. 200 + `ETag` · 400 → 404 → 409 `version-perimee` → 409 `compte-protege` (`raison`) → 409 `etat-incompatible`. |
+| `POST /comptes/{id}/reinitialisation` | Admin | Sans corps, `If-Match`. 200 `{ compte, motDePasseTemporaire }` + `ETag` · 400 → 404 → 409 `version-perimee` → 409 `compte-protege` (`soi-meme-reinitialisation`). |
+
+Titres et phrases : ceux de `lib/server/medecins.ts`, `lib/server/comptes.ts` et `lib/comptes.ts` (`MESSAGES_PROTECTION`), caractère pour caractère.
+
+### Écarts avec le magasin de démo du front
+
+- **Identifiants en GUID** (`0193f7a0-…`) au lieu de `m-np` ou `u-ks`. Ils passent `RE_ID` du BFF. Les fiches de démonstration ont des GUID fixes (`…-000000000001` N’Guessan à `…-000000000006` Ehui) ; les comptes, des GUID tirés au seed.
+- **`Location`** vaut `/medecins/{id}` ou `/comptes/{id}` (chemin de l’API). `relais-api.ts` doit le préfixer de `/api` avant de le recopier.
+- **Version** : un nombre en chaîne (`"8042"`) au lieu d’une base64. Le front la traite déjà comme opaque.
+- **Rattacher une fiche** (`PATCH /comptes/{id}`) change la version du *compte*, pas celle de la fiche : la liaison est portée par le compte. La démo change les deux.
+- **Médecin qui demande une fiche inconnue** : 403, et non 404, car le périmètre passe avant l’existence (ordre 403 → 404 du cahier des charges). La démo répond 404.
+- **`utilisateurId`** est présent pour tous les rôles, y compris la Secrétaire (le cahier des charges permet de l’omettre).
+- **RDV à reprogrammer** : tant que le lot Rendez-vous n’est pas livré, `GET /medecins/{id}/a-reprogrammer` renvoie `[]` et `PATCH /medecins/{id}` ne répond jamais 409 `rdv-a-reprogrammer`. Le 409, `rdvConfirmes` et le journal « · N RDV à reprogrammer (confirmé) » sont prêts. Le branchement passe par `ISourceRendezVousMedecin` (Infrastructure).
+- **Déblocage d’un compte par l’Admin** (`regles-auth.md` § 3) : non livré, faute de route et d’écran côté front. Voir `docs/finitions.md`.
+
+### Points à brancher
+
+- [ ] `relais-api.ts` : préfixer `Location` de `/api`.
+- [ ] Création et réinitialisation : relayer `motDePasseTemporaire` sans le journaliser (déjà le cas côté écran : état local seulement).
+- [ ] Mutations : envoyer `If-Match` avec la `version` reçue (déjà fait par `enTeteVersion` dans `lib/api.ts`), et sur 409 `version-perimee`, relire la ressource.
+- [ ] Mode démo : les six fiches et leurs rattachements existent aussi côté API avec `Demo__Activer=true` (Dr Koné Mariam reste au mot de passe temporaire `Baobab-4827`).

@@ -21,7 +21,24 @@ public sealed class Utilisateur
 
     public DateTimeOffset? DesactiveLe { get; set; }
 
-    public DateTimeOffset? DerniereConnexion { get; set; }
+    /// <summary>Suivi des connexions, dans sa propre table : toujours présent (créé avec le compte).</summary>
+    public ConnexionCompte Connexion { get; set; } = new();
+
+    /// <summary>
+    /// Raccourci vers <see cref="ConnexionCompte.DerniereLe"/>. Non mappé : la valeur vit dans <c>connexions_comptes</c>,
+    /// si bien qu'une connexion ne change pas la version du compte.
+    /// </summary>
+    public DateTimeOffset? DerniereConnexion
+    {
+        get => Connexion.DerniereLe;
+        set => Connexion.DerniereLe = value;
+    }
+
+    /// <summary>
+    /// Fiche médecin rattachée (rôle Médecin uniquement) : un compte a au plus une fiche, une fiche au plus un compte
+    /// (index unique). La liaison est portée par le compte : rattacher une fiche modifie le compte, pas la fiche.
+    /// </summary>
+    public Guid? MedecinId { get; set; }
 
     /// <summary>Empreinte PBKDF2 (PasswordHasher d'ASP.NET Core Identity), jamais le mot de passe.</summary>
     public required string EmpreinteMotDePasse { get; set; }
@@ -34,8 +51,7 @@ public sealed class Utilisateur
 
     /// <summary>
     /// Génération de session. Elle avance à chaque action qui révoque les sessions (changement de mot de passe,
-    /// et au lot Comptes : désactivation, réinitialisation, changement de rôle) ; un jeton d'une génération
-    /// antérieure est refusé.
+    /// désactivation, réinitialisation, changement de rôle) ; un jeton d'une génération antérieure est refusé.
     /// </summary>
     public int GenerationSession { get; set; } = 1;
 

@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using CliniRdv.Api.Http;
+using CliniRdv.Domaine.Comptes;
+using CliniRdv.Infrastructure;
 using CliniRdv.Infrastructure.Auth;
 using CliniRdv.Infrastructure.Securite;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -15,6 +17,12 @@ public static class Politiques
 {
     /// <summary>Connecté, même avec un mot de passe temporaire à changer : changement de mot de passe uniquement.</summary>
     public const string MotDePasseAChangerPermis = "mot-de-passe-a-changer-permis";
+
+    /// <summary>Admin, mot de passe changé (gestion des comptes et des fiches médecins).</summary>
+    public const string Admin = "admin";
+
+    /// <summary>Secrétaire ou Admin, mot de passe changé (ceux qui reprogramment les RDV).</summary>
+    public const string SecretaireOuAdmin = "secretaire-ou-admin";
 }
 
 /// <summary>
@@ -77,9 +85,15 @@ public static class AuthentificationJwt
             .RequireAuthenticatedUser()
             .AddRequirements(new ExigenceMotDePasseChange())
             .Build();
+        // Les politiques de rôle repartent de la politique stricte : une politique nommée REMPLACE la politique par
+        // défaut sur la route qui la demande ; un simple RequireRole oublierait l'exigence « mot de passe changé ».
+        var admin = new AuthorizationPolicyBuilder(stricte).RequireRole(nameof(Role.Admin)).Build();
+        var secretaireOuAdmin = new AuthorizationPolicyBuilder(stricte).RequireRole(nameof(Role.Secretaire), nameof(Role.Admin)).Build();
         services.AddAuthorizationBuilder()
             .SetDefaultPolicy(stricte)
             .SetFallbackPolicy(stricte)
+            .AddPolicy(Politiques.Admin, admin)
+            .AddPolicy(Politiques.SecretaireOuAdmin, secretaireOuAdmin)
             .AddPolicy(Politiques.MotDePasseAChangerPermis, p => p
                 .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme)
                 .RequireAuthenticatedUser());
@@ -108,6 +122,21 @@ public static class AuthentificationJwt
             return;
         }
         if (etat.DoitChangerMotDePasse) identite.AddClaim(new Claim(ClaimsCliniRdv.MotDePasseAChanger, "true"));
+    }
+}
+
+/// <summary>Utilisateur de la requête, lu dans le jeton déjà validé (identifiant, rôle) et l'IP transmise par le BFF.</summary>
+public static class ActeurHttp
+{
+    /// <summary>Faux si un claim manque : l'endpoint répond alors 401 (ne devrait pas arriver après la politique).</summary>
+    public static bool EssayerLire(HttpContext contexte, out Acteur acteur)
+    {
+        acteur = null!;
+        if (!EmetteurJetons.LireIdentite(contexte.User, out var id, out _, out _)
+            || !Enum.TryParse<Role>(contexte.User.FindFirstValue(ClaimsCliniRdv.Role), out var role))
+            return false;
+        acteur = new Acteur(id, role, IpClient.Lire(contexte));
+        return true;
     }
 }
 

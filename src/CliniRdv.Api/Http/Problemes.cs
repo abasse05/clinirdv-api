@@ -1,3 +1,5 @@
+using CliniRdv.Domaine.Regles;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 
 namespace CliniRdv.Api.Http;
@@ -70,6 +72,69 @@ public static class Problemes
             Detail = message,
             Type = TypesProbleme.ParDefaut,
         });
+
+    /// <summary>
+    /// 400 « Saisie invalide » avec un message par champ (<c>errors.{champ}</c>, dans l'ordre des contrôles) et un
+    /// <c>detail</c> qui les énumère (« Vérifiez : nom, prénoms. »), comme <c>saisieMedecinInvalide</c> du BFF.
+    /// </summary>
+    public static IResult SaisieInvalide(IEnumerable<ErreurChamp> erreurs, Func<string, string> libelleChamp)
+    {
+        var liste = erreurs.ToList();
+        var errors = liste.ToDictionary(e => e.Champ, e => new[] { e.Message });
+        return TypedResults.Problem(new HttpValidationProblemDetails(errors)
+        {
+            Status = StatusCodes.Status400BadRequest,
+            Title = "Saisie invalide",
+            Detail = $"Vérifiez : {string.Join(", ", liste.Select(e => libelleChamp(e.Champ)))}.",
+            Type = TypesProbleme.ParDefaut,
+        });
+    }
+
+    /// <summary>409 sur un champ : le <c>detail</c> et <c>errors.{champ}</c> portent le même message.</summary>
+    private static ProblemHttpResult ConflitSurChamp(string titre, string type, string champ, string message) =>
+        TypedResults.Problem(new HttpValidationProblemDetails(new Dictionary<string, string[]> { [champ] = [message] })
+        {
+            Status = StatusCodes.Status409Conflict,
+            Title = titre,
+            Detail = message,
+            Type = type,
+        });
+
+    public static IResult Introuvable(string titre, string detail) =>
+        Resultat(Creer(StatusCodes.Status404NotFound, titre, detail));
+
+    /// <summary>403 du périmètre d'un médecin (fiche d'un confrère, compte sans fiche), phrase de <c>accesRefuse</c> du BFF.</summary>
+    public static IResult HorsPerimetre() =>
+        Resultat(Creer(StatusCodes.Status403Forbidden, "Accès refusé", "Vous ne voyez que vos propres patients et rendez-vous."));
+
+    /// <summary>409 <c>version-perimee</c> : la version de <c>If-Match</c> ne correspond plus (modifié sur un autre poste).</summary>
+    public static IResult VersionPerimee(string detail) =>
+        Resultat(Creer(StatusCodes.Status409Conflict, "Version périmée", detail, TypesProbleme.VersionPerimee));
+
+    /// <summary>409 <c>compte-protege</c> avec sa <c>raison</c> stable et la phrase prête à afficher.</summary>
+    public static IResult CompteProtege(RaisonProtection raison)
+    {
+        ArgumentNullException.ThrowIfNull(raison);
+        var probleme = Creer(StatusCodes.Status409Conflict, "Action impossible", raison.Message, TypesProbleme.CompteProtege);
+        probleme.Extensions["raison"] = raison.Code;
+        return Resultat(probleme);
+    }
+
+    /// <summary>409 <c>email-pris</c> (sans tenir compte de la casse), avec l'erreur sur le champ.</summary>
+    public static IResult EmailPris() =>
+        ConflitSurChamp("Adresse déjà utilisée", TypesProbleme.EmailPris, "email", "Cette adresse e-mail est déjà utilisée par un autre compte.");
+
+    /// <summary>409 <c>etat-incompatible</c> : fiche médecin inexistante ou déjà rattachée, erreur sur <c>medecinId</c>.</summary>
+    public static IResult RattachementImpossible(string message) =>
+        ConflitSurChamp("Rattachement impossible", TypesProbleme.EtatIncompatible, "medecinId", message);
+
+    /// <summary>409 <c>rdv-a-reprogrammer</c> : la liste dans l'extension <c>rendezVous</c> ; rien n'a été enregistré.</summary>
+    public static IResult RdvAReprogrammer(string detail, object rendezVous)
+    {
+        var probleme = Creer(StatusCodes.Status409Conflict, "Rendez-vous à reprogrammer", detail, TypesProbleme.RdvAReprogrammer);
+        probleme.Extensions["rendezVous"] = rendezVous;
+        return Resultat(probleme);
+    }
 
     /// <summary>Écrit un ProblemDetails hors endpoint (middleware, gestionnaire d'autorisation).</summary>
     public static async Task EcrireAsync(HttpContext contexte, ProblemDetails probleme)

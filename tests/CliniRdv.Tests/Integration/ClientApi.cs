@@ -29,6 +29,24 @@ public sealed class ClientApi(HttpClient http) : IDisposable
     public Task<HttpResponseMessage> GetAsync(string chemin, string? jetonAcces = null) =>
         EnvoyerAsync(HttpMethod.Get, chemin, null, jetonAcces);
 
+    /// <summary>Requête avec corps JSON facultatif et en-tête <c>If-Match</c> envoyé tel quel (même mal formé).</summary>
+    public Task<HttpResponseMessage> EnvoyerAsync(HttpMethod methode, string chemin, object? corps, string? jetonAcces, string? ifMatch) =>
+        EnvoyerAsync(methode, chemin, corps is null ? null : JsonContent.Create(corps, options: Json), jetonAcces, ifMatch);
+
+    public Task<HttpResponseMessage> PatchAsync(string chemin, object? corps, string jetonAcces, string? ifMatch) =>
+        EnvoyerAsync(HttpMethod.Patch, chemin, corps, jetonAcces, ifMatch);
+
+    /// <summary>Corps JSON d'une réponse réussie (statut vérifié).</summary>
+    public static async Task<JsonElement> LireJsonAsync(HttpResponseMessage reponse, HttpStatusCode attendu)
+    {
+        var texte = await reponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.True(reponse.StatusCode == attendu, $"Statut {(int)reponse.StatusCode} au lieu de {(int)attendu} : {texte}");
+        return JsonDocument.Parse(texte).RootElement.Clone();
+    }
+
+    /// <summary>Valeur brute de l'en-tête ETag (« "123" »).</summary>
+    public static string Etag(HttpResponseMessage reponse) => reponse.Headers.ETag?.Tag ?? throw new InvalidOperationException("ETag absent.");
+
     public Task<HttpResponseMessage> ConnexionAsync(string email, string motDePasse) =>
         PostAsync("/auth/connexion", new { email, motDePasse });
 
@@ -62,10 +80,11 @@ public sealed class ClientApi(HttpClient http) : IDisposable
         return JsonDocument.Parse(texte).RootElement.Clone();
     }
 
-    private async Task<HttpResponseMessage> EnvoyerAsync(HttpMethod methode, string chemin, HttpContent? contenu, string? jetonAcces)
+    private async Task<HttpResponseMessage> EnvoyerAsync(HttpMethod methode, string chemin, HttpContent? contenu, string? jetonAcces, string? ifMatch = null)
     {
         using var requete = new HttpRequestMessage(methode, chemin) { Content = contenu };
         if (jetonAcces is not null) requete.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jetonAcces);
+        if (ifMatch is not null) requete.Headers.TryAddWithoutValidation("If-Match", ifMatch);
         return await http.SendAsync(requete, TestContext.Current.CancellationToken);
     }
 

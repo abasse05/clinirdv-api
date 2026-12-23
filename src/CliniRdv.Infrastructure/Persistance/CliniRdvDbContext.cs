@@ -1,5 +1,6 @@
 using CliniRdv.Domaine.Audit;
 using CliniRdv.Domaine.Comptes;
+using CliniRdv.Domaine.Medecins;
 using CliniRdv.Domaine.Sessions;
 using Microsoft.EntityFrameworkCore;
 
@@ -13,6 +14,7 @@ namespace CliniRdv.Infrastructure.Persistance;
 public sealed class CliniRdvDbContext(DbContextOptions<CliniRdvDbContext> options) : DbContext(options)
 {
     public DbSet<Utilisateur> Utilisateurs => Set<Utilisateur>();
+    public DbSet<Medecin> Medecins => Set<Medecin>();
     public DbSet<SessionConnexion> Sessions => Set<SessionConnexion>();
     public DbSet<JetonRafraichissement> JetonsRafraichissement => Set<JetonRafraichissement>();
     public DbSet<TentativesConnexion> TentativesConnexion => Set<TentativesConnexion>();

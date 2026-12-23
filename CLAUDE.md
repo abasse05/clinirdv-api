@@ -18,22 +18,27 @@ API .NET 10 de **CliniRdv**, l'application de rendez-vous de la **Clinique Les P
   - Pas de CORS, pas de cookie.
   - Les jetons voyagent dans le corps des réponses de connexion et de rafraîchissement.
 - Lots livrés :
-  - **lot 1** : socle et authentification.
-  - Lots suivants : comptes (Admin), médecins, patients, rendez-vous, journal (lecture), statistiques.
+  - **lot 1** : socle et authentification ;
+  - **lot 2** : médecins et comptes (Admin).
+  - Lots suivants : patients, rendez-vous, journal (lecture), statistiques.
+- **Point d'extension du lot Rendez-vous** : `ISourceRendezVousMedecin` (`Infrastructure/Medecins/`), aujourd'hui `AucunRendezVous` (liste vide). Les règles de reprogrammation (`Domaine/Regles/ReglesReprogrammation.cs`), le 409 `rdv-a-reprogrammer` et son journal sont prêts : il reste à fournir une implémentation EF Core qui lit les RDV et à remplacer l'enregistrement dans `InjectionDependances`.
 
 ## Architecture
 
 ```
 CliniRdv.slnx
-src/CliniRdv.Domaine/          entités et règles pures (aucune dépendance) : Comptes/, Sessions/, Audit/, Regles/
+src/CliniRdv.Domaine/          entités et règles pures (aucune dépendance) : Comptes/, Medecins/, RendezVous/, Sessions/,
+                               Audit/, Regles/
 src/CliniRdv.Infrastructure/   EF Core + Npgsql (Persistance/, Migrations/), Securite/ (hachage, JWT, jetons opaques),
-                               Auth/ (ServiceAuthentification), Demo/ (seed), Maintenance/ (nettoyage horaire)
-src/CliniRdv.Api/              hôte ASP.NET Core en Minimal API : Http/ (conventions communes), Auth/, Sante/,
-                               Demarrage/ (commandes migrer et sante), Program.cs (pipeline)
+                               Auth/, Medecins/, Comptes/ (services), Demo/ (seed), Maintenance/ (nettoyage horaire)
+src/CliniRdv.Api/              hôte ASP.NET Core en Minimal API : Http/ (conventions communes, IfMatch), Auth/, Medecins/,
+                               Comptes/, Sante/, Demarrage/ (commandes migrer et sante), Program.cs (pipeline)
 tests/CliniRdv.Tests/          xUnit v3 : Unitaires/ (règles), Integration/ (WebApplicationFactory + vrai PostgreSQL)
 scripts/postgres-local.sh      base locale et user-secrets
 docs/hebergement.md            VPS (docker compose), Render + Neon
 docs/branchement-front.md      ce que le BFF devra changer au branchement (complété à chaque lot)
+docs/finitions.md              fonctions du cahier des charges reportées (avec ce qu'il faut pour les livrer)
+docs/apprendre.md              les notions .NET du projet, expliquées et situées dans le code (tenu à jour à chaque lot)
 ```
 
 - **Domaine** : règles métier pures, testées unitairement, sans EF ni ASP.NET.
@@ -46,6 +51,7 @@ docs/branchement-front.md      ce que le BFF devra changer au branchement (compl
   - Énumérations stockées en texte.
   - Horodatages en `timestamptz`, en UTC.
   - Concurrence par `xmin` : propriété `uint Version` avec `IsRowVersion()`.
+  - Un champ écrit hors de toute édition (la dernière connexion) vit hors de la ligne versionnée, sinon il périme les formulaires ouverts : `Utilisateur.Connexion`, type possédé dans `connexions_comptes`.
 
 ## Conventions
 

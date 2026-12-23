@@ -1,7 +1,9 @@
 using System.ComponentModel.DataAnnotations;
 using CliniRdv.Infrastructure.Auth;
+using CliniRdv.Infrastructure.Comptes;
 using CliniRdv.Infrastructure.Demo;
 using CliniRdv.Infrastructure.Maintenance;
+using CliniRdv.Infrastructure.Medecins;
 using CliniRdv.Infrastructure.Persistance;
 using CliniRdv.Infrastructure.Securite;
 using Microsoft.EntityFrameworkCore;
@@ -46,7 +48,12 @@ public static class InjectionDependances
         services.AddSingleton<EmetteurJetons>();
         // Scoped : dépendent du DbContext de la requête.
         services.AddScoped<ServiceAuthentification>();
+        services.AddScoped<ServiceMedecins>();
+        services.AddScoped<ServiceComptes>();
         services.AddScoped<SeedDemo>();
+        // Point d'extension du lot Rendez-vous : à remplacer par une source qui lit la table des RDV
+        // (voir ISourceRendezVousMedecin). TryAdd : un enregistrement fait avant celui-ci l'emporte.
+        services.TryAddScoped<ISourceRendezVousMedecin, AucunRendezVous>();
 
         services.AddHostedService<NettoyageSessions>();
 

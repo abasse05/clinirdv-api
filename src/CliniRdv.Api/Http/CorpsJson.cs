@@ -37,4 +37,29 @@ public static class CorpsJson
         if (!objet.TryGetProperty(nom, out var valeur) || valeur.ValueKind == JsonValueKind.Null) return new ChampTexte(false, null);
         return valeur.ValueKind == JsonValueKind.String ? new ChampTexte(true, valeur.GetString()) : new ChampTexte(true, null);
     }
+
+    /// <summary>La propriété existe-t-elle, même à <c>null</c> (<c>"role" in corps</c> côté front) ?</summary>
+    public static bool Contient(JsonElement objet, string nom) => objet.TryGetProperty(nom, out _);
+
+    /// <summary>Entier, ou <c>null</c> (absent, <c>null</c>, pas un nombre entier).</summary>
+    public static int? LireEntier(JsonElement objet, string nom) =>
+        objet.TryGetProperty(nom, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : null;
+
+    /// <summary>Booléen, ou <c>null</c> (absent, <c>null</c>, pas un booléen).</summary>
+    public static bool? LireBooleen(JsonElement objet, string nom) =>
+        objet.TryGetProperty(nom, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
+
+    /// <summary>
+    /// Texte, ou le JSON brut d'une valeur qui n'en est pas une (<c>123</c>, <c>true</c>…), pour qu'une règle de format
+    /// la refuse avec son propre message ; <c>null</c> si absente ou <c>null</c>.
+    /// </summary>
+    public static string? LireTexteOuBrut(JsonElement objet, string nom)
+    {
+        if (!objet.TryGetProperty(nom, out var v) || v.ValueKind == JsonValueKind.Null) return null;
+        return v.ValueKind == JsonValueKind.String ? v.GetString() : v.GetRawText();
+    }
+
+    /// <summary>Tableau JSON, ou <c>null</c> (absent, <c>null</c>, pas un tableau).</summary>
+    public static JsonElement? LireTableau(JsonElement objet, string nom) =>
+        objet.TryGetProperty(nom, out var v) && v.ValueKind == JsonValueKind.Array ? v : null;
 }
