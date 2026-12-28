@@ -10,6 +10,13 @@ public static partial class Noms
     /// <summary>Ordre alphabétique français (accents, casse), comme <c>localeCompare(…, "fr")</c> côté front.</summary>
     public static readonly StringComparer Francais = StringComparer.Create(CultureInfo.GetCultureInfo("fr-FR"), ignoreCase: false);
 
+    /// <summary>
+    /// Ordre français sans tenir compte des accents ni des majuscules (« kouassi » = « Kouassi » = « Kouassï ») :
+    /// <c>Intl.Collator("fr", { sensitivity: "base" })</c> côté front, collation <c>fr_base</c> côté PostgreSQL.
+    /// </summary>
+    public static readonly StringComparer FrancaisBase =
+        StringComparer.Create(CultureInfo.GetCultureInfo("fr-FR"), CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace);
+
     /// <summary>Espaces multiples réduits à un seul, début et fin retirés.</summary>
     public static string NettoyerTexte(string valeur) => Espaces().Replace(valeur, " ").Trim();
 

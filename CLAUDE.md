@@ -19,20 +19,24 @@ API .NET 10 de **CliniRdv**, l'application de rendez-vous de la **Clinique Les P
   - Les jetons voyagent dans le corps des réponses de connexion et de rafraîchissement.
 - Lots livrés :
   - **lot 1** : socle et authentification ;
-  - **lot 2** : médecins et comptes (Admin).
-  - Lots suivants : patients, rendez-vous, journal (lecture), statistiques.
-- **Point d'extension du lot Rendez-vous** : `ISourceRendezVousMedecin` (`Infrastructure/Medecins/`), aujourd'hui `AucunRendezVous` (liste vide). Les règles de reprogrammation (`Domaine/Regles/ReglesReprogrammation.cs`), le 409 `rdv-a-reprogrammer` et son journal sont prêts : il reste à fournir une implémentation EF Core qui lit les RDV et à remplacer l'enregistrement dans `InjectionDependances`.
+  - **lot 2** : médecins et comptes (Admin) ;
+  - **lot 3** : patients (liste avec recherche et pagination, fiche, historique, création et modification avec doublons possibles).
+  - Lots suivants : rendez-vous, journal (lecture), statistiques.
+- **Points d'extension du lot Rendez-vous** : deux interfaces, aujourd'hui branchées sur des implémentations vides. Au lot RDV, fournir une implémentation EF Core qui lit les RDV et remplacer l'enregistrement dans `InjectionDependances`.
+  - `ISourceRendezVousMedecin` (`Infrastructure/Medecins/`), aujourd'hui `AucunRendezVous`. Les règles de reprogrammation (`Domaine/Regles/ReglesReprogrammation.cs`), le 409 `rdv-a-reprogrammer` et son journal sont prêts.
+  - `ISourceRendezVousPatient` (`Infrastructure/Patients/`), aujourd'hui `AucunRendezVousPatient`. Elle fournit le périmètre du médecin, les repères de la liste et l'historique. Les règles (`ReglesPatients.Reperes`, `TrierHistorique`, `DerniereVisite`) et le JSON `RendezVousJson` (`Api/RendezVous/`) sont prêts et testés avec une source en mémoire. La recopie de l'identité du patient dans les RDV (§ 5) y est notée.
 
 ## Architecture
 
 ```
 CliniRdv.slnx
-src/CliniRdv.Domaine/          entités et règles pures (aucune dépendance) : Comptes/, Medecins/, RendezVous/, Sessions/,
-                               Audit/, Regles/
+src/CliniRdv.Domaine/          entités et règles pures (aucune dépendance) : Comptes/, Medecins/, Patients/, RendezVous/,
+                               Sessions/, Audit/, Regles/
 src/CliniRdv.Infrastructure/   EF Core + Npgsql (Persistance/, Migrations/), Securite/ (hachage, JWT, jetons opaques),
-                               Auth/, Medecins/, Comptes/ (services), Demo/ (seed), Maintenance/ (nettoyage horaire)
+                               Auth/, Medecins/, Comptes/, Patients/ (services), Demo/ (seed), Maintenance/ (nettoyage horaire)
 src/CliniRdv.Api/              hôte ASP.NET Core en Minimal API : Http/ (conventions communes, IfMatch), Auth/, Medecins/,
-                               Comptes/, Sante/, Demarrage/ (commandes migrer et sante), Program.cs (pipeline)
+                               Comptes/, Patients/, RendezVous/ (contrats JSON), Sante/, Demarrage/ (commandes migrer et
+                               sante), Program.cs (pipeline)
 tests/CliniRdv.Tests/          xUnit v3 : Unitaires/ (règles), Integration/ (WebApplicationFactory + vrai PostgreSQL)
 scripts/postgres-local.sh      base locale et user-secrets
 docs/hebergement.md            VPS (docker compose), Render + Neon
@@ -51,7 +55,9 @@ docs/apprendre.md              les notions .NET du projet, expliquées et situé
   - Énumérations stockées en texte.
   - Horodatages en `timestamptz`, en UTC.
   - Concurrence par `xmin` : propriété `uint Version` avec `IsRowVersion()`.
-  - Un champ écrit hors de toute édition (la dernière connexion) vit hors de la ligne versionnée, sinon il périme les formulaires ouverts : `Utilisateur.Connexion`, type possédé dans `connexions_comptes`.
+  - Un champ écrit hors de toute édition (la dernière connexion) vit hors de la ligne versionnée, sinon il périme les formulaires ouverts : `Utilisateur.Connexion`, type possédé dans `connexions_comptes`. Les repères de RDV d'un patient sont calculés à la lecture, jamais stockés.
+  - Recherche des patients : colonnes normalisées en C# (`Patient.Recherche`, `CleIdentite`), écrites avec l'édition, et index GIN `pg_trgm`. Tri : collation ICU non déterministe `fr_base` sur `nom` et `prenoms`.
+  - Numéro de dossier : identité `BY DEFAULT`, tiré par `nextval` avant l'insertion ; le seed fait `setval` après ses numéros fixes. Les tests redémarrent l'identité à 100 000.
 
 ## Conventions
 
@@ -148,6 +154,7 @@ Détail complet des formes et des points à brancher, complété à chaque lot :
 ## Méthode de travail
 
 - **Toujours proposer un plan avant de coder.**
+- N'arrêter que les processus que tu as lancés toi-même, par leur PID (jamais `pkill -f`, `killall` ou équivalent).
 - Toute règle métier arrive avec ses tests unitaires (bornes exactes, priorité entre deux refus), et toute route avec ses tests d'intégration (`WebApplicationFactory` + vrai PostgreSQL, comptes et IP uniques par test).
 - Avant de déclarer une tâche terminée : `dotnet build` (zéro avertissement), `dotnet test`, puis lancement local et `curl` des routes touchées (en-têtes compris : `curl -i`).
 - Les commits se font directement sur main, un commit par lot (ou par correctif séparé), et seulement après accord sur le lot. **Ne jamais pousser** : c'est le propriétaire du dépôt qui fait le `git push`.

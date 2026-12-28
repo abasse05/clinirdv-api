@@ -4,6 +4,7 @@ using CliniRdv.Infrastructure.Comptes;
 using CliniRdv.Infrastructure.Demo;
 using CliniRdv.Infrastructure.Maintenance;
 using CliniRdv.Infrastructure.Medecins;
+using CliniRdv.Infrastructure.Patients;
 using CliniRdv.Infrastructure.Persistance;
 using CliniRdv.Infrastructure.Securite;
 using Microsoft.EntityFrameworkCore;
@@ -50,10 +51,14 @@ public static class InjectionDependances
         services.AddScoped<ServiceAuthentification>();
         services.AddScoped<ServiceMedecins>();
         services.AddScoped<ServiceComptes>();
+        services.AddScoped<ServicePatients>();
         services.AddScoped<SeedDemo>();
         // Point d'extension du lot Rendez-vous : à remplacer par une source qui lit la table des RDV
         // (voir ISourceRendezVousMedecin). TryAdd : un enregistrement fait avant celui-ci l'emporte.
         services.TryAddScoped<ISourceRendezVousMedecin, AucunRendezVous>();
+        // Second point d'extension du lot Rendez-vous, côté patients (périmètre du médecin, repères, historique) :
+        // voir ISourceRendezVousPatient.
+        services.TryAddScoped<ISourceRendezVousPatient, AucunRendezVousPatient>();
 
         services.AddHostedService<NettoyageSessions>();
 

@@ -18,9 +18,11 @@ namespace CliniRdv.Infrastructure.Persistance.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
+                .HasAnnotation("Npgsql:CollationDefinition:fr_base", "fr-u-ks-level1,fr-u-ks-level1,icu,False")
                 .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
+            NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "pg_trgm");
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
             modelBuilder.Entity("CliniRdv.Domaine.Audit.EntreeAudit", b =>
@@ -262,6 +264,117 @@ namespace CliniRdv.Infrastructure.Persistance.Migrations
                         .HasName("pk_medecins");
 
                     b.ToTable("medecins", (string)null);
+                });
+
+            modelBuilder.Entity("CliniRdv.Domaine.Patients.Patient", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Adresse")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("adresse");
+
+                    b.Property<string>("CleIdentite")
+                        .IsRequired()
+                        .HasMaxLength(212)
+                        .HasColumnType("character varying(212)")
+                        .HasColumnName("cle_identite");
+
+                    b.Property<DateTimeOffset>("CreeLe")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cree_le");
+
+                    b.Property<string>("CreePar")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("cree_par");
+
+                    b.Property<DateOnly>("DateNaissance")
+                        .HasColumnType("date")
+                        .HasColumnName("date_naissance");
+
+                    b.Property<string>("Nom")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("nom")
+                        .UseCollation("fr_base");
+
+                    b.Property<int>("Numero")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("numero");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Numero"));
+
+                    b.Property<string>("Prenoms")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("prenoms")
+                        .UseCollation("fr_base");
+
+                    b.Property<string>("Recherche")
+                        .IsRequired()
+                        .HasMaxLength(202)
+                        .HasColumnType("character varying(202)")
+                        .HasColumnName("recherche");
+
+                    b.Property<string>("Sexe")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("sexe");
+
+                    b.Property<string>("Telephone")
+                        .IsRequired()
+                        .HasMaxLength(14)
+                        .HasColumnType("character varying(14)")
+                        .HasColumnName("telephone");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("pk_patients");
+
+                    b.HasIndex("CleIdentite")
+                        .HasDatabaseName("ix_patients_cle_identite");
+
+                    b.HasIndex("CreeLe")
+                        .HasDatabaseName("ix_patients_cree_le");
+
+                    b.HasIndex("Numero")
+                        .IsUnique()
+                        .HasDatabaseName("ix_patients_numero");
+
+                    b.HasIndex("Nom", "Prenoms", "Numero")
+                        .HasDatabaseName("ix_patients_nom_prenoms_numero");
+
+                    b.HasIndex(new[] { "Recherche" }, "ix_patients_recherche_trgm")
+                        .HasDatabaseName("ix_patients_recherche_trgm");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex(new[] { "Recherche" }, "ix_patients_recherche_trgm"), "gin");
+                    NpgsqlIndexBuilderExtensions.HasOperators(b.HasIndex(new[] { "Recherche" }, "ix_patients_recherche_trgm"), new[] { "gin_trgm_ops" });
+
+                    b.HasIndex(new[] { "Telephone" }, "ix_patients_telephone")
+                        .HasDatabaseName("ix_patients_telephone");
+
+                    b.HasIndex(new[] { "Telephone" }, "ix_patients_telephone_trgm")
+                        .HasDatabaseName("ix_patients_telephone_trgm");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex(new[] { "Telephone" }, "ix_patients_telephone_trgm"), "gin");
+                    NpgsqlIndexBuilderExtensions.HasOperators(b.HasIndex(new[] { "Telephone" }, "ix_patients_telephone_trgm"), new[] { "gin_trgm_ops" });
+
+                    b.ToTable("patients", (string)null);
                 });
 
             modelBuilder.Entity("CliniRdv.Domaine.Sessions.JetonRafraichissement", b =>

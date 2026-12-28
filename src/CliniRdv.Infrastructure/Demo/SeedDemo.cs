@@ -1,6 +1,7 @@
 using System.Globalization;
 using CliniRdv.Domaine.Comptes;
 using CliniRdv.Domaine.Medecins;
+using CliniRdv.Domaine.Patients;
 using CliniRdv.Domaine.Regles;
 using CliniRdv.Infrastructure.Persistance;
 using CliniRdv.Infrastructure.Securite;
@@ -16,13 +17,14 @@ public sealed class OptionsDemo
     public bool Activer { get; set; }
 }
 
-/// <summary>Ce que le seed a créé (0 et 0 : tout existait déjà).</summary>
-public sealed record ResultatSeed(int Comptes, int Medecins);
+/// <summary>Ce que le seed a créé (que des 0 : tout existait déjà).</summary>
+public sealed record ResultatSeed(int Comptes, int Medecins, int Patients);
 
 /// <summary>
-/// Comptes et fiches médecins de démonstration, identiques à ceux du front (<c>lib/demo.ts</c> <c>COMPTES</c> et
-/// <c>MEDECINS</c>, README « Comptes de démonstration »). Idempotent : un compte dont l'e-mail existe déjà, une fiche
-/// dont l'identifiant (fixe) existe déjà ne sont pas touchés ; un compte Médecin sans fiche est rattaché à la sienne.
+/// Comptes, fiches médecins et dossiers patients de démonstration, identiques à ceux du front (<c>lib/demo.ts</c>
+/// <c>COMPTES</c>, <c>MEDECINS</c> et <c>PATIENTS</c>, README « Comptes de démonstration »). Idempotent : un compte dont
+/// l'e-mail existe déjà, une fiche ou un dossier dont l'identifiant (fixe) existe déjà ne sont pas touchés ; un compte
+/// Médecin sans fiche est rattaché à la sienne.
 /// Jamais en Production.
 /// </summary>
 public sealed partial class SeedDemo(CliniRdvDbContext db, HacheurMotDePasse hacheur, TimeProvider horloge, ILogger<SeedDemo> journal)
@@ -63,6 +65,60 @@ public sealed partial class SeedDemo(CliniRdvDbContext db, HacheurMotDePasse hac
         new(IdEhui, "Ehui", "Clarisse", "Médecine générale", [], "c.ehui@lespalmiers.ci", Actif: false, Motif: "En congé", DateRetour: "2026-12-14"),
     ];
 
+    private sealed record PatientDemo(int Numero, string Nom, string Prenoms, Sexe Sexe, string Naissance, string Telephone,
+        string CreeLe, string? Adresse = null);
+
+    /// <summary>Auteur des dossiers de démonstration (<c>creePar</c> de lib/demo.ts).</summary>
+    public const string AuteurPatientsDemo = "Yapi Adjoua";
+
+    /// <summary>
+    /// Identifiant fixe d'un dossier de démonstration, lisible : p-412 → <c>0193f7a0-0001-7000-8000-000000000412</c>.
+    /// </summary>
+    public static Guid IdPatient(int numero) => new($"0193f7a0-0001-7000-8000-{numero.ToString("D12", CultureInfo.InvariantCulture)}");
+
+    /// <summary>Les 35 patients de <c>LIGNES_PATIENTS</c> (lib/demo.ts), dans le même ordre.</summary>
+    private static readonly PatientDemo[] Patients =
+    [
+        new(412, "Kouassi", "Aya", Sexe.Femme, "1981-03-14", "+2250708123456", "2023-02-10T10:12:00Z", "Cocody Angré, 8ᵉ tranche, Abidjan"),
+        new(87, "Traoré", "Ibrahim", Sexe.Homme, "2021-05-02", "+2250747901123", "2021-06-14T09:30:00Z", "Cocody Riviera 3, Abidjan"),
+        new(233, "Diabaté", "Awa", Sexe.Femme, "1997-08-21", "+2250758332109", "2024-04-02T11:05:00Z"),
+        new(301, "Ouattara", "Seydou", Sexe.Homme, "1968-02-11", "+2250707648815", "2022-09-19T08:40:00Z", "Bingerville, Abidjan"),
+        new(519, "Konan", "Affoué", Sexe.Femme, "1989-06-30", "+2250749127044", "2025-01-08T15:22:00Z"),
+        new(144, "Coulibaly", "Adama", Sexe.Homme, "2020-01-09", "+2250788054162", "2020-02-03T10:00:00Z"),
+        new(608, "Gnagne", "Christelle", Sexe.Femme, "1995-04-17", "+2250759261307", "2026-06-11T09:48:00Z"),
+        new(377, "Kacou", "Jean-Marc", Sexe.Homme, "1960-10-03", "+2250777415230", "2021-11-23T14:15:00Z", "Cocody Saint-Jean, Abidjan"),
+        new(205, "Koffi", "Ange", Sexe.Homme, "1992-05-19", "+2250741296308", "2024-08-12T09:05:00Z", "Cocody Danga, Abidjan"),
+        new(118, "Bamba", "Koffi", Sexe.Homme, "1975-09-02", "+2250505318742", "2022-03-29T16:10:00Z"),
+        new(266, "Yao", "Adjoua", Sexe.Femme, "1986-12-23", "+2250102457719", "2023-07-04T08:25:00Z"),
+        new(342, "Dosso", "Karim", Sexe.Homme, "1979-07-08", "+2250701839264", "2022-12-12T10:45:00Z"),
+        new(455, "Ehui", "Marcelle", Sexe.Femme, "1971-01-27", "+2250545902318", "2024-10-21T13:30:00Z"),
+        new(489, "Sylla", "Mariétou", Sexe.Femme, "1983-11-05", "+2250778216493", "2025-05-16T09:00:00Z"),
+        new(398, "Brou", "Estelle", Sexe.Femme, "1964-08-14", "+2252722445170", "2021-03-08T11:20:00Z", "Cocody II Plateaux, Abidjan"),
+        new(704, "Aka", "Bénédicte", Sexe.Femme, "1958-02-19", "+2250767104582", "2025-09-30T10:35:00Z"),
+        new(621, "Diallo", "Moussa", Sexe.Homme, "1955-06-25", "+2250171624058", "2023-12-05T08:50:00Z"),
+        new(633, "Kambou", "Rokia", Sexe.Femme, "2019-09-14", "+2250749552871", "2019-10-01T09:10:00Z"),
+        new(640, "N’Dri", "Yann", Sexe.Homme, "2022-02-03", "+2250708991244", "2022-03-15T10:30:00Z"),
+        new(646, "Assi", "Grâce", Sexe.Femme, "2017-07-21", "+2250556120938", "2018-01-09T14:00:00Z"),
+        new(657, "Soro", "Fatim", Sexe.Femme, "2015-12-01", "+2250104772369", "2016-02-22T11:40:00Z"),
+        new(662, "Kouadio", "Emmanuel", Sexe.Homme, "2018-03-26", "+2250767551832", "2018-05-07T09:15:00Z"),
+        new(673, "Adou", "Michel", Sexe.Homme, "1972-04-15", "+2250727839105", "2024-01-17T15:05:00Z"),
+        new(684, "Kra", "Lucien", Sexe.Homme, "1948-11-30", "+2250708456213", "2020-08-26T10:20:00Z"),
+        new(695, "Coulibaly", "Aminata", Sexe.Femme, "1978-05-05", "+2250759817426", "2025-11-03T08:55:00Z"),
+        new(697, "Konaté", "Ali", Sexe.Homme, "1985-10-17", "+2250712983470", "2023-05-25T12:10:00Z"),
+        // Créés pendant la semaine 49.
+        new(668, "Tanoh", "Prisca", Sexe.Femme, "1987-09-09", "+2250574126630", "2026-12-01T08:35:00Z"),
+        new(679, "Yéo", "Mariam", Sexe.Femme, "2001-06-18", "+2250140593827", "2026-12-02T10:05:00Z"),
+        new(651, "Beugré", "Junior", Sexe.Homme, "2023-04-11", "+2250789340216", "2026-12-03T09:20:00Z"),
+        new(690, "Amani", "Ruth", Sexe.Femme, "1994-01-22", "+2250597245108", "2026-12-04T14:45:00Z"),
+        // Créés le lundi 7 décembre, avant 09h20 (semaine 50).
+        new(702, "Zadi", "Hervé", Sexe.Homme, "1999-03-30", "+2250150734286", "2026-12-07T07:52:00Z"),
+        new(703, "Touré", "Salimata", Sexe.Femme, "1993-10-11", "+2250586231947", "2026-12-07T08:20:00Z"),
+        new(701, "Kouamé", "Nadège", Sexe.Femme, "1990-04-02", "+2250709883152", "2026-12-07T09:11:00Z"),
+        // Noms longs, hors maquettes : affichage d'un nom long partout.
+        new(711, "N’Guessan", "Kouassi Affoué Marie-Laure", Sexe.Femme, "1986-09-25", "+2250709456123", "2025-03-11T10:40:00Z", "Cocody Riviera Palmeraie, Abidjan"),
+        new(712, "Bamba", "Koffi Kouadio Jean-Marie Célestin", Sexe.Homme, "1971-02-08", "+2250564718293", "2024-06-19T15:25:00Z"),
+    ];
+
     private static readonly CompteDemo[] Comptes =
     [
         new("Kouadio Serge", "s.kouadio@lespalmiers.ci", Role.Admin, "2026-12-07T08:10:00Z"),
@@ -82,8 +138,9 @@ public sealed partial class SeedDemo(CliniRdvDbContext db, HacheurMotDePasse hac
     {
         var comptes = await SemerComptesAsync(ct);
         var medecins = await SemerMedecinsAsync(ct);
-        ComptesDemoCrees(journal, comptes, Comptes.Length, medecins, Medecins.Length);
-        return new ResultatSeed(comptes, medecins);
+        var patients = await SemerPatientsAsync(ct);
+        ComptesDemoCrees(journal, comptes, Comptes.Length, medecins, Medecins.Length, patients, Patients.Length);
+        return new ResultatSeed(comptes, medecins, patients);
     }
 
     private async Task<int> SemerComptesAsync(CancellationToken ct)
@@ -150,7 +207,33 @@ public sealed partial class SeedDemo(CliniRdvDbContext db, HacheurMotDePasse hac
         return crees;
     }
 
+    /// <summary>
+    /// Dossiers manquants, avec leur numéro du front (P-00412…). Puis la séquence des numéros est placée sur le plus
+    /// grand numéro existant : sans cela, les créations suivantes tireraient 1, 2, 3… jusqu'à heurter P-00087.
+    /// </summary>
+    private async Task<int> SemerPatientsAsync(CancellationToken ct)
+    {
+        var ids = Patients.Select(p => IdPatient(p.Numero)).ToList();
+        var existants = await db.Patients.Where(p => ids.Contains(p.Id)).Select(p => p.Id).ToListAsync(ct);
+        var crees = 0;
+        foreach (var p in Patients.Where(p => !existants.Contains(IdPatient(p.Numero))))
+        {
+            var patient = Patient.Creer(
+                new DonneesPatient(p.Nom, p.Prenoms, p.Sexe, DateOnly.Parse(p.Naissance, CultureInfo.InvariantCulture), p.Telephone, p.Adresse),
+                AuteurPatientsDemo, DateTimeOffset.Parse(p.CreeLe, CultureInfo.InvariantCulture));
+            patient.Id = IdPatient(p.Numero);
+            patient.Numero = p.Numero;
+            db.Patients.Add(patient);
+            crees++;
+        }
+        await db.SaveChangesAsync(ct);
+        // setval(séquence, max) : la prochaine valeur sera max + 1 (P-00713 sur une base neuve).
+        await db.Database.ExecuteSqlAsync(
+            $"SELECT setval(pg_get_serial_sequence('patients', 'numero'), (SELECT max(numero) FROM patients))", ct);
+        return crees;
+    }
+
     // Journalisation générée à la compilation (source generator) : pas d'allocation si le niveau est désactivé.
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Mode démo : {Crees} compte(s) créé(s) sur {Total}, {MedecinsCrees} fiche(s) médecin créée(s) sur {MedecinsTotal}. Jamais en production.")]
-    private static partial void ComptesDemoCrees(ILogger journal, int crees, int total, int medecinsCrees, int medecinsTotal);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Mode démo : {Crees} compte(s) créé(s) sur {Total}, {MedecinsCrees} fiche(s) médecin créée(s) sur {MedecinsTotal}, {PatientsCrees} dossier(s) patient créé(s) sur {PatientsTotal}. Jamais en production.")]
+    private static partial void ComptesDemoCrees(ILogger journal, int crees, int total, int medecinsCrees, int medecinsTotal, int patientsCrees, int patientsTotal);
 }

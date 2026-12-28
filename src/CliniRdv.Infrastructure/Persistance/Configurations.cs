@@ -1,6 +1,7 @@
 using CliniRdv.Domaine.Audit;
 using CliniRdv.Domaine.Comptes;
 using CliniRdv.Domaine.Medecins;
+using CliniRdv.Domaine.Patients;
 using CliniRdv.Domaine.Regles;
 using CliniRdv.Domaine.Sessions;
 using Microsoft.EntityFrameworkCore;
@@ -58,6 +59,51 @@ internal sealed class ConfigurationMedecin : IEntityTypeConfiguration<Medecin>
         // et s'écrit d'un bloc, et toute modification des horaires change le xmin de la ligne (concurrence).
         b.ComplexCollection(m => m.Horaires, c => c.ToJson());
         b.Property(m => m.Version).IsRowVersion();
+    }
+}
+
+internal sealed class ConfigurationPatient : IEntityTypeConfiguration<Patient>
+{
+    /// <summary>
+    /// Collation ICU non déterministe « fr_base » (déclarée dans <c>CliniRdvDbContext</c>) : ordre français qui ignore
+    /// accents et majuscules, comme <c>Intl.Collator("fr", { sensitivity: "base" })</c> côté front.
+    /// </summary>
+    public const string CollationFrancaise = "fr_base";
+
+    public void Configure(EntityTypeBuilder<Patient> b)
+    {
+        b.ToTable("patients");
+        b.HasKey(p => p.Id);
+        // Numéro de dossier : identité « BY DEFAULT » (et non « ALWAYS ») pour que le seed garde les numéros du front
+        // (P-00412…) et que la création tire le sien de la séquence avant l'insertion (ServicePatients).
+        b.Property(p => p.Numero).UseIdentityByDefaultColumn();
+        b.HasIndex(p => p.Numero).IsUnique();
+        b.Property(p => p.Nom).HasMaxLength(ReglesPatients.NomMax).UseCollation(CollationFrancaise);
+        b.Property(p => p.Prenoms).HasMaxLength(ReglesPatients.PrenomsMax).UseCollation(CollationFrancaise);
+        b.Property(p => p.Telephone).HasMaxLength(14);    // « +2250708123456 »
+        b.Property(p => p.Adresse).HasMaxLength(ReglesPatients.AdresseMax);
+        b.Property(p => p.CreePar).HasMaxLength(120);
+        // Formes normalisées, écrites par Patient.Appliquer dans la même écriture que l'édition.
+        b.Property(p => p.Recherche).HasMaxLength(ReglesPatients.NomMax + ReglesPatients.PrenomsMax + 2);
+        b.Property(p => p.CleIdentite).HasMaxLength(ReglesPatients.NomMax + ReglesPatients.PrenomsMax + 12);
+        b.Ignore(p => p.NumeroDossier);
+        b.Ignore(p => p.VersionTexte);
+        b.Property(p => p.Version).IsRowVersion();
+
+        // Liste triée et paginée : ORDER BY nom, prenoms, numero (collation fr_base) lu dans l'index.
+        b.HasIndex(p => new { p.Nom, p.Prenoms, p.Numero });
+        // Recherche instantanée : LIKE '%…%' accéléré par des index GIN trigrammes (extension pg_trgm).
+        // Index nommés : EF Core n'admet deux index sur la même colonne (téléphone) que s'ils ont chacun un nom dans le
+        // modèle ; HasDatabaseName fixe en plus le nom en base (sinon la convention snake_case le recalcule).
+        b.HasIndex(p => p.Recherche, "ix_patients_recherche_trgm").HasMethod("gin").HasOperators("gin_trgm_ops")
+            .HasDatabaseName("ix_patients_recherche_trgm");
+        b.HasIndex(p => p.Telephone, "ix_patients_telephone_trgm").HasMethod("gin").HasOperators("gin_trgm_ops")
+            .HasDatabaseName("ix_patients_telephone_trgm");
+        // Doublons possibles : égalité sur le téléphone ou sur la clé d'identité (index B-tree ordinaires).
+        b.HasIndex(p => p.Telephone, "ix_patients_telephone").HasDatabaseName("ix_patients_telephone");
+        b.HasIndex(p => p.CleIdentite);
+        // « Nouveaux ce mois-ci ».
+        b.HasIndex(p => p.CreeLe);
     }
 }
 

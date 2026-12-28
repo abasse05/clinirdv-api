@@ -3,6 +3,7 @@ using CliniRdv.Api.Comptes;
 using CliniRdv.Api.Demarrage;
 using CliniRdv.Api.Http;
 using CliniRdv.Api.Medecins;
+using CliniRdv.Api.Patients;
 using CliniRdv.Api.Sante;
 using CliniRdv.Infrastructure;
 
@@ -46,6 +47,7 @@ app.MapperSante();
 app.MapperAuth();
 app.MapperMedecins();
 app.MapperComptes();
+app.MapperPatients();
 
 await app.RunAsync();
 return 0;

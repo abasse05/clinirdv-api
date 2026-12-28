@@ -1,11 +1,12 @@
 # Apprendre .NET avec CliniRdv
 
-Ce document reprend les notions .NET utilisées dans l'API, lot par lot. Pour chacune : ce que c'est, l'équivalent Django quand il existe, puis l'endroit du code où la voir. Les numéros de ligne sont ceux du lot 2. Ils peuvent glisser de quelques lignes ensuite : cherchez alors le nom cité.
+Ce document reprend les notions .NET utilisées dans l'API, lot par lot. Pour chacune : ce que c'est, l'équivalent Django quand il existe, puis l'endroit du code où la voir. Les numéros de ligne sont ceux du lot où la notion est apparue. Ils peuvent glisser de quelques lignes ensuite : cherchez alors le nom cité.
 
 Notions introduites par lot :
 
 - **lot 1** : §§ 1 à 4, 6 et 7, 8.1, 9, 10.1 et 10.2, 11 et 12 ;
-- **lot 2** : § 5, § 8.2, § 10.3, et les compléments signalés « (lot 2) ».
+- **lot 2** : § 5, § 8.2, § 10.3, et les compléments signalés « (lot 2) » ;
+- **lot 3** : § 16 (recherche, pagination, index, séquence, point d'extension).
 
 ---
 
@@ -223,3 +224,74 @@ Au lieu de `logger.LogWarning($"…{x}")`, on déclare une méthode `partial` av
   - **d'assembly** : une base PostgreSQL créée et migrée une seule fois pour toute la suite ([BaseDeDonneesTests.cs:11](../tests/CliniRdv.Tests/Integration/BaseDeDonneesTests.cs#L11), `IAsyncLifetime` à la ligne [23](../tests/CliniRdv.Tests/Integration/BaseDeDonneesTests.cs#L23), migration à la ligne [68](../tests/CliniRdv.Tests/Integration/BaseDeDonneesTests.cs#L68)). C'est `scope="session"` ;
   - **de classe** : une application par classe de tests (`IClassFixture<FabriqueMedecins>`, [MedecinsTests.cs:10](../tests/CliniRdv.Tests/Integration/MedecinsTests.cs#L10), et la fabrique dédiée à la ligne [282](../tests/CliniRdv.Tests/Integration/MedecinsTests.cs#L282)). C'est `scope="class"`.
 - **Isolation sans transaction annulée** : la base est partagée et les classes tournent en parallèle. Chaque test crée donc ses propres comptes, IP et noms uniques (`ComptesDeTest`, `MedecinsDeTest`). Django fait l'inverse, avec une transaction annulée à la fin de chaque `TestCase`.
+
+## 16. Lot 3 : recherche, pagination et index (patients)
+
+### 16.1 Recherche insensible aux accents : une colonne normalisée
+
+La règle du front est « chaque mot tapé doit **commencer** un mot du nom ou des prénoms, sans accent, majuscule ni apostrophe ». PostgreSQL ne sait pas retirer les accents comme `normalize("NFD")` en JavaScript : l'extension `unaccent` existe, mais elle ne traite ni les apostrophes ni les traits d'union comme le front.
+
+On calcule donc la forme normalisée **en C#**, avec la fonction déjà portée du front, et on la stocke :
+
+- `Patient.Appliquer` remplit `Recherche` (« kouassi aya », précédé d'une espace) et `CleIdentite` à chaque édition ([Domaine/Patients/Patient.cs:56-66](../src/CliniRdv.Domaine/Patients/Patient.cs#L56-L66), [ReglesPatients.cs:219-223](../src/CliniRdv.Domaine/Regles/ReglesPatients.cs#L219-L223)). Ces deux colonnes sont écrites **dans la même requête** que l'édition : elles ne périment aucun formulaire, contrairement à la dernière connexion du § 11.
+- La recherche tapée est analysée par une règle pure : vide, chiffres, ou mots ([ReglesPatients.cs:238](../src/CliniRdv.Domaine/Regles/ReglesPatients.cs#L238)).
+- Chaque mot devient un `LIKE '% kou%'`, et l'espace de tête fait de « début de chaîne » un « début de mot » ([Patients/ServicePatients.cs:83-96](../src/CliniRdv.Infrastructure/Patients/ServicePatients.cs#L83-L96)). `EF.Functions.Like` produit exactement ce `LIKE` en SQL.
+- **Échappement** : un « % » ou un « _ » tapés sont des jokers en SQL. `EchapperLike` les précède d'un `\` ([:104](../src/CliniRdv.Infrastructure/Patients/ServicePatients.cs#L104)), sinon « k_u » trouverait « kou ».
+- La valeur tapée part en **paramètre** (`@p0`), jamais collée dans le SQL : pas d'injection possible.
+- **Django** : `Patient.objects.filter(recherche__contains=" kou")` produit le même `LIKE`. `unaccent` existe aussi en lookup (`nom__unaccent__icontains`), avec la même limite sur les apostrophes.
+- **À retenir** : si la règle de normalisation change un jour, il faudra recalculer les colonnes existantes par une migration de données.
+
+### 16.2 Index : B-tree, GIN trigramme
+
+- **pg_trgm** découpe un texte en trigrammes (« kou », « oua »…). Un index **GIN** sur ces trigrammes accélère `LIKE '%…%'`, qu'un index B-tree ne sait pas servir. Il est déclaré par `HasPostgresExtension("pg_trgm")` ([CliniRdvDbContext.cs:29](../src/CliniRdv.Infrastructure/Persistance/CliniRdvDbContext.cs#L29)), puis `HasMethod("gin").HasOperators("gin_trgm_ops")` sur `recherche` et sur `telephone` ([Configurations.cs:98-100](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L98-L100)).
+  - La recherche par chiffres devient `telephone LIKE '+225%0708%'` : la suite doit se trouver après l'indicatif, et l'index trigramme sert aussi ([ServicePatients.cs:91](../src/CliniRdv.Infrastructure/Patients/ServicePatients.cs#L91)).
+  - **Django** : `GinIndex(fields=["recherche"], opclasses=["gin_trgm_ops"], name=…)` dans `Meta.indexes`, et `TrigramExtension()` dans une migration.
+- **B-tree** pour les égalités et le tri :
+  - `telephone` et `cle_identite` pour les doublons possibles (`WHERE telephone = … OR cle_identite = …`) ;
+  - `(nom, prenoms, numero)` pour la page triée ([Configurations.cs:94](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L94)) ;
+  - `cree_le` pour « nouveaux ce mois-ci ».
+- **Piège rencontré** : deux index sur la même colonne (`telephone`, en GIN et en B-tree) exigent chacun un **nom dans le modèle** (`HasIndex(p => p.Telephone, "nom")`). Il faut aussi `HasDatabaseName`, sinon la convention snake_case recalcule le nom en base et les deux index se confondent ([Configurations.cs:96-103](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L96-L103)).
+- **Vérifier qu'un index sert** : `EXPLAIN SELECT …`. Sur une petite table, PostgreSQL préfère un parcours complet ; `SET enable_seqscan = off` montre qu'il *sait* utiliser l'index (`Bitmap Index Scan on ix_patients_recherche_trgm`).
+
+### 16.3 Ordre français : collation ICU non déterministe
+
+Le front trie avec `Intl.Collator("fr", { sensitivity: "base" })` : « eba » < « Ébène » < « Ezan », et « AKA » = « Aka » (on départage alors par prénoms, puis par numéro).
+
+- Côté PostgreSQL, la même règle passe par une **collation ICU** « niveau 1 » (`fr-u-ks-level1`), déclarée par `HasCollation(…, deterministic: false)` ([CliniRdvDbContext.cs:31](../src/CliniRdv.Infrastructure/Persistance/CliniRdvDbContext.cs#L31)) et posée sur les colonnes par `UseCollation("fr_base")` ([Configurations.cs:81-82](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L81-L82)).
+- *Non déterministe* veut dire que deux chaînes différentes peuvent être **égales** : `'Aka' = 'AKA'` est vrai sur ces colonnes. C'est voulu pour le tri. En contrepartie, `LIKE` y est interdit avant PostgreSQL 18 : la recherche passe donc par la colonne `recherche`, qui a la collation par défaut.
+- En C#, le comparateur équivalent est `Noms.FrancaisBase` (`CompareOptions.IgnoreCase | IgnoreNonSpace`, [Noms.cs:17](../src/CliniRdv.Domaine/Regles/Noms.cs#L17)). Il sert à trier les doublons en mémoire.
+- **Django** : `models.CharField(db_collation="fr_base")`, et la collation se crée par `CreateCollation("fr_base", provider="icu", locale="fr-u-ks-level1", deterministic=False)` dans une migration.
+
+### 16.4 Pagination : `Skip` / `Take` et `CountAsync`
+
+- La page est lue par `OrderBy(...).ThenBy(...).Skip((page - 1) * taille).Take(taille)`, ce qui donne `ORDER BY … OFFSET … LIMIT …` ([ServicePatients.cs:59-62](../src/CliniRdv.Infrastructure/Patients/ServicePatients.cs#L59-L62)). Seule la page est chargée en mémoire.
+- Les totaux sont des `COUNT(*)` séparés (`CountAsync`, [:54-58](../src/CliniRdv.Infrastructure/Patients/ServicePatients.cs#L54-L58)) : `totalDossiers` sur tout le périmètre, `total` sur la recherche.
+- Le même `IQueryable` se **compose** par étapes : on ajoute des `Where` tant que rien n'est exécuté. La requête ne part qu'au `ToListAsync` ou au `CountAsync`, comme un QuerySet Django paresseux.
+- `ids.Contains(p.Id)` sur une liste C# devient `id = ANY(@ids)` ([:47](../src/CliniRdv.Infrastructure/Patients/ServicePatients.cs#L47)), l'équivalent de `id__in=ids`.
+- **Django** : `Paginator(qs, 20).page(n)` fait la même chose (`count()`, puis `qs[début:fin]`).
+- Paramètres de l'URL : lus à la main et validés par une expression régulière, pour reproduire les messages du BFF ([EndpointsPatients.cs:46](../src/CliniRdv.Api/Patients/EndpointsPatients.cs#L46), [:165](../src/CliniRdv.Api/Patients/EndpointsPatients.cs#L165)).
+
+### 16.5 Numéros de dossier : identité PostgreSQL et `setval`
+
+- `UseIdentityByDefaultColumn()` ([Configurations.cs:79](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L79)) crée `numero integer GENERATED BY DEFAULT AS IDENTITY`. Contrairement à `ALWAYS`, une valeur explicite est acceptée : le seed garde ainsi les numéros du front (P-00412).
+- **Numéro tiré avant l'insertion** : le libellé du journal (« · n° P-00713 ») est écrit dans la même transaction que le dossier. Le service lit donc `nextval(...)` d'abord, par `SqlQuery<int>` ([ServicePatients.cs:224-227](../src/CliniRdv.Infrastructure/Patients/ServicePatients.cs#L224-L227)). La colonne doit s'appeler `Value`, convention d'EF pour les requêtes scalaires.
+- **`setval`** : après des insertions explicites, la séquence ne bouge pas. Sans correction, la prochaine création tirerait 1, 2, 3… jusqu'à heurter P-00087. Le seed la replace sur le plus grand numéro ([Demo/SeedDemo.cs:230-232](../src/CliniRdv.Infrastructure/Demo/SeedDemo.cs#L230-L232)). `ExecuteSqlAsync($"…")` paramètre les valeurs interpolées.
+- Dans les tests, la base partagée redémarre l'identité à 100 000 ([BaseDeDonneesTests.cs:72](../tests/CliniRdv.Tests/Integration/BaseDeDonneesTests.cs#L72)), pour qu'un dossier de test ne prenne jamais un numéro du seed.
+- **Django** : `AutoField` utilise aussi une séquence. Après un `loaddata`, on lance `manage.py sqlsequencereset`, qui fait le même `setval`.
+
+### 16.6 Point d'extension et faux en test
+
+- `ISourceRendezVousPatient` ([Patients/ISourceRendezVousPatient.cs:36](../src/CliniRdv.Infrastructure/Patients/ISourceRendezVousPatient.cs#L36)) isole ce qui dépend des RDV : le périmètre du médecin, les repères et l'historique.
+  - Aujourd'hui, `AucunRendezVousPatient` renvoie des listes vides ; il est enregistré par `TryAddScoped` ([InjectionDependances.cs:61](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L61)).
+  - Au lot Rendez-vous, une implémentation EF Core prendra sa place, sans toucher au service ni aux règles.
+- Les tests remplacent la source par `SourceRendezVousDeTest`, une liste en mémoire ([Integration/PatientsDeTest.cs:19](../tests/CliniRdv.Tests/Integration/PatientsDeTest.cs#L19)) : `RemoveAll` puis `AddSingleton` dans `ConfigureTestServices` ([:50](../tests/CliniRdv.Tests/Integration/PatientsDeTest.cs#L50)). Le périmètre du médecin et les repères sont ainsi déjà testés de bout en bout.
+- **Django** : on ferait la même chose avec `mock.patch` sur une fonction de service, ou en injectant une classe par les settings.
+
+### 16.7 Lire un corps JSON champ par champ
+
+- Un `PATCH` ne contient que les champs modifiés, et `{ "adresse": null }` (effacer l'adresse) n'est pas `{}` (ne rien changer). La liaison automatique vers un type C# ne fait pas cette différence.
+- L'endpoint lit donc le corps comme un `JsonElement` et note, pour chaque champ présent, s'il vaut une chaîne, `null` ou un autre type ([EndpointsPatients.cs:174](../src/CliniRdv.Api/Patients/EndpointsPatients.cs#L174)). Le résultat est un `ValeurSaisie`, un `readonly record struct` (une petite valeur copiée, sans allocation, [ReglesPatients.cs:12](../src/CliniRdv.Domaine/Regles/ReglesPatients.cs#L12)).
+- La règle pure reproduit ensuite `"nom" in corps` du front.
+- **Django REST Framework** : `serializer.initial_data` et `partial=True`.
+- Énumération au format du front : les motifs de doublon s'écrivent « telephone » en minuscules. Le convertisseur global écrirait « Telephone » : la projection JSON écrit donc la chaîne elle-même ([Patients/Contrats.cs:85](../src/CliniRdv.Api/Patients/Contrats.cs#L85)).
+

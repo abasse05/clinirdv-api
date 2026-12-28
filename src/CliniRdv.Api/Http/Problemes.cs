@@ -136,6 +136,20 @@ public static class Problemes
         return Resultat(probleme);
     }
 
+    /// <summary>
+    /// 409 <c>doublon-possible</c> : des patients existants ressemblent à la saisie (extension <c>doublons</c>, sans
+    /// adresse) ; rien n'a été enregistré. Le <c>detail</c> ne donne que leur nombre (<c>doublonPossible</c> du BFF).
+    /// </summary>
+    public static IResult DoublonPossible(int nombre, object doublons)
+    {
+        var detail = nombre > 1
+            ? $"{nombre.ToString(System.Globalization.CultureInfo.InvariantCulture)} patients existants ressemblent à ce dossier. Vérifiez avant d’enregistrer."
+            : "Un patient existant ressemble à ce dossier. Vérifiez avant d’enregistrer.";
+        var probleme = Creer(StatusCodes.Status409Conflict, "Doublon possible", detail, TypesProbleme.DoublonPossible);
+        probleme.Extensions["doublons"] = doublons;
+        return Resultat(probleme);
+    }
+
     /// <summary>Écrit un ProblemDetails hors endpoint (middleware, gestionnaire d'autorisation).</summary>
     public static async Task EcrireAsync(HttpContext contexte, ProblemDetails probleme)
     {

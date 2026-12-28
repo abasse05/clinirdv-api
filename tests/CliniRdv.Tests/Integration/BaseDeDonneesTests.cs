@@ -66,6 +66,10 @@ public sealed class BaseDeDonneesTests : IAsyncLifetime
         InjectionDependances.ConfigurerNpgsql(options, ChaineConnexion);
         await using var db = new CliniRdvDbContext(options.Options);
         await db.Database.MigrateAsync();
+        // Numéros de dossier des tests à partir de P-100000 : les tests tournent en parallèle sur cette base, et le
+        // seed de démonstration (SeedDemoTests) insère les numéros fixes du front (P-00087 à P-00712), qu'un dossier
+        // de test ne doit jamais avoir pris avant lui.
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE patients ALTER COLUMN numero RESTART WITH 100000");
     }
 
     public async ValueTask DisposeAsync()

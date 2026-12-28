@@ -199,3 +199,73 @@ Titres et phrases : ceux de `lib/server/medecins.ts`, `lib/server/comptes.ts` et
 - [ ] Création et réinitialisation : relayer `motDePasseTemporaire` sans le journaliser (déjà le cas côté écran : état local seulement).
 - [ ] Mutations : envoyer `If-Match` avec la `version` reçue (déjà fait par `enTeteVersion` dans `lib/api.ts`), et sur 409 `version-perimee`, relire la ressource.
 - [ ] Mode démo : les six fiches et leurs rattachements existent aussi côté API avec `Demo__Activer=true` (Dr Koné Mariam reste au mot de passe temporaire `Baobab-4827`).
+
+## Lot 3 : patients
+
+Routes relayées telles quelles par `relayerVersApi` (`app/api/patients/**`). Les contrôles du BFF (`protegerRoute`, `q`, `page`, `taille`, id, `If-Match`, `validerPatient`, `validerModification`, `doublonsConfirmes`) restent en place. L’API les refait tous, dans le même ordre et avec les mêmes messages.
+
+### Formes JSON
+
+`Patient` (fiche, création, modification) :
+
+```json
+{
+  "id": "0193f7a0-0001-7000-8000-000000000412",
+  "numeroDossier": "P-00412",
+  "nom": "Kouassi",
+  "prenoms": "Aya",
+  "sexe": "Femme",
+  "dateNaissance": "1981-03-14",
+  "telephone": "+2250708123456",
+  "adresse": "Cocody Angré, 8ᵉ tranche, Abidjan",
+  "creeLe": "2023-02-10T10:12:00Z",
+  "creePar": "Yapi Adjoua",
+  "version": "10082"
+}
+```
+
+`PagePatients` (liste) :
+
+```json
+{
+  "items": [ { /* Patient */ "dernierRdv": { "rendezVousId": "…", "debut": "2026-12-07T08:00:00Z", "statut": "Honore" }, "prochainRdv": null } ],
+  "total": 4, "page": 1, "taillePage": 20, "totalDossiers": 35, "nouveauxCeMois": 7
+}
+```
+
+- **409 `doublon-possible`** : extension `doublons`, chaque élément vaut `{ id, numeroDossier, nom, prenoms, sexe, dateNaissance, telephone, motifs: ["telephone", "identite"] }`, sans adresse ni version. Les doublons qui ont les deux motifs viennent en premier. Le `detail` vaut « Un patient existant ressemble à ce dossier. Vérifiez avant d’enregistrer. » ou « N patients existants ressemblent… ».
+- **`HistoriquePatient`** : `{ patient: { id, nom, prenoms, telephone, sexe, dateNaissance }, derniereVisite: { rendezVousId, debut, medecin: { id, nom, prenoms, specialite } } | null, rendezVous: RendezVous[] }`. `RendezVous` suit l’ordre des champs de `lib/types.ts` (`id, patient, medecin, debut, fin, motif, precisions, statut, motifAnnulation, commentaireAnnulation, rappelSms, creePar, creeLe, arriveLe, version`), avec des `null` explicites.
+
+### Routes
+
+| Route | Rôles | Réponses |
+|---|---|---|
+| `GET /patients?q=&page=1&taille=20` | tous | 200 `PagePatients` · 400 `q` de plus de 100 caractères (après les espaces du bord), `page` hors 1–100 000, `taille` hors 1–50 · 403 compte Médecin sans fiche. Une page au-delà du total : 200, `items: []`. |
+| `GET /patients/{id}` | tous | 200 + `ETag` · 400 id · 404 · 403 (Médecin : patient sans RDV avec lui). 404 passe avant 403, comme dans le BFF. |
+| `GET /patients/{id}/historique?taille=20` | tous | 200 `HistoriquePatient` · 400 (id, `taille` hors 1–50) → 404 → 403. |
+| `POST /patients` | Secrétaire, Admin | 201 + `ETag` + `Location` · 400 (corps, `doublonsConfirmes`, « Saisie invalide » avec `errors.{champ}`) → 409 `doublon-possible`. Médecin : 403 avant tout 400. |
+| `PATCH /patients/{id}` | Secrétaire, Admin | 200 + `ETag` · 400 (id, `If-Match`, corps, `doublonsConfirmes`, `errors`, « Aucun champ à modifier… ») → 404 → 409 `version-perimee` (« Ce dossier vient d’être modifié sur un autre poste. ») → 409 `doublon-possible`. Rien ne change réellement : 200, même `ETag`, rien de journalisé. |
+
+Journal : « Création de patient » et « Modification de patient », suivies de « malgré un doublon possible » si un doublon a été confirmé, avec la ligne « Doublon possible confirmé ». Mêmes valeurs affichées que le magasin de démo (téléphone « +225 07 08 … », date « 14/03/1981 »). Les lectures et les 403 ne sont pas journalisés.
+
+### Écarts avec le magasin de démo du front
+
+- **Identifiants en GUID**. Les 35 dossiers de démonstration ont des GUID fixes et lisibles : `p-412` → `0193f7a0-0001-7000-8000-000000000412`. Ils passent `RE_ID` du BFF.
+- **`Location`** vaut `/patients/{id}` (même point à brancher qu’au lot 2).
+- **Version** : un nombre en chaîne, comme au lot 2.
+- **Tant que le lot Rendez-vous n’est pas livré** (point d’extension `ISourceRendezVousPatient`) :
+  - `dernierRdv` et `prochainRdv` valent `null` ;
+  - l’historique est vide et `derniereVisite` vaut `null` ;
+  - un Médecin ne voit **aucun** patient : liste vide, et 403 sur toute fiche et tout historique.
+
+  Les règles sont prêtes et testées avec une source de RDV en mémoire.
+- **« Maintenant »** est l’horloge réelle du serveur, pas le 7 décembre 2026 de la démo. `nouveauxCeMois` compte le mois civil en cours : les 7 dossiers de démonstration créés en décembre 2026 ne comptent que ce mois-là.
+- **Numéro de dossier** : avec `Demo__Activer=true`, le premier dossier créé reçoit P-00713, comme dans la démo. Sans démo, la numérotation commence à P-00001. Le départage du tri utilise le numéro entier, ce qui revient au même tant que les numéros ont 5 chiffres.
+- **`doublonsConfirmes`** : comparés comme des GUID (sans tenir compte de la casse). Un identifiant qui n’est pas un GUID est accepté s’il passe `[A-Za-z0-9_-]{1,64}`, mais il ne confirme rien.
+- **Recopie dans les RDV** (`regles-patients.md` § 5) : sans objet tant que les RDV n’existent pas. Le point est noté dans `ISourceRendezVousPatient`.
+
+### Points à brancher
+
+- [ ] Aucun changement de forme : les routes BFF relaient déjà `GET`, `POST` et `PATCH`, ainsi que `taille` pour l’historique.
+- [ ] `relais-api.ts` : préfixer `Location` de `/api` (déjà listé au lot 2).
+- [ ] Mode démo : avec `Demo__Activer=true`, les 35 dossiers existent aussi côté API, mais sans RDV (voir les écarts).

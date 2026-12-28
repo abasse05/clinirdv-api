@@ -16,10 +16,10 @@ public sealed class SeedDemoTests(FabriqueSeed api) : IClassFixture<FabriqueSeed
     }
 
     [Fact]
-    public async Task Cree_les_dix_comptes_et_les_six_medecins_du_front_une_seule_fois()
+    public async Task Cree_les_dix_comptes_les_six_medecins_et_les_35_patients_du_front_une_seule_fois()
     {
-        Assert.Equal(new ResultatSeed(10, 6), await SemerAsync());
-        Assert.Equal(new ResultatSeed(0, 0), await SemerAsync());
+        Assert.Equal(new ResultatSeed(10, 6, 35), await SemerAsync());
+        Assert.Equal(new ResultatSeed(0, 0, 0), await SemerAsync());
 
         var comptes = await api.AvecBaseAsync(db => db.Utilisateurs.AsNoTracking()
             .Where(u => u.Email.EndsWith("@lespalmiers.ci")).ToListAsync());
@@ -38,6 +38,44 @@ public sealed class SeedDemoTests(FabriqueSeed api) : IClassFixture<FabriqueSeed
         Assert.True(temporaire.DoitChangerMotDePasse);
 
         await VerifierMedecinsAsync();
+        await VerifierPatientsAsync();
+    }
+
+    /// <summary>Les 35 dossiers du front : identifiants et numéros fixes, saisies valides, séquence placée après P-00712.</summary>
+    private async Task VerifierPatientsAsync()
+    {
+        var patients = await api.AvecBaseAsync(db => db.Patients.AsNoTracking()
+            .Where(p => p.Numero <= 712 && p.CreePar == SeedDemo.AuteurPatientsDemo).ToListAsync());
+        Assert.Equal(35, patients.Count);
+        var kouassi = patients.Single(p => p.Id == SeedDemo.IdPatient(412));
+        Assert.Equal(("P-00412", "Kouassi", "Aya", "+2250708123456", "Cocody Angré, 8ᵉ tranche, Abidjan"),
+            (kouassi.NumeroDossier, kouassi.Nom, kouassi.Prenoms, kouassi.Telephone, kouassi.Adresse));
+        Assert.Equal(new DateOnly(1981, 3, 14), kouassi.DateNaissance);
+        Assert.Equal(SeedDemo.AuteurPatientsDemo, kouassi.CreePar);
+        Assert.Equal(" nguessan kouassi affoue marie laure", patients.Single(p => p.Numero == 711).Recherche);
+        Assert.Equal(7, patients.Count(p => p.CreeLe >= new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero)));
+        Assert.All(patients, p => Assert.Equal(SeedDemo.IdPatient(p.Numero), p.Id));
+
+        // Chaque dossier respecte les règles de saisie (au 7 décembre 2026).
+        foreach (var p in patients)
+        {
+            var saisie = new Dictionary<string, ValeurSaisie>
+            {
+                ["nom"] = ValeurSaisie.Chaine(p.Nom),
+                ["prenoms"] = ValeurSaisie.Chaine(p.Prenoms),
+                ["sexe"] = ValeurSaisie.Chaine(p.Sexe.ToString()),
+                ["dateNaissance"] = ValeurSaisie.Chaine(p.DateNaissance.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)),
+                ["telephone"] = ValeurSaisie.Chaine(p.Telephone),
+            };
+            if (p.Adresse is not null) saisie["adresse"] = ValeurSaisie.Chaine(p.Adresse);
+            var (donnees, erreurs) = ReglesPatients.Valider(saisie, new DateOnly(2026, 12, 7));
+            Assert.True(erreurs.Count == 0, $"{p.NumeroDossier} : {string.Join(", ", erreurs.Select(e => e.Message))}");
+            Assert.Equal(p.Donnees(), donnees);
+        }
+
+        // Après le seed, un nouveau dossier prend un numéro au-delà des numéros du front.
+        var nouveau = await PatientsDeTest.CreerAsync(api, "Zadi", "Hervé");
+        Assert.True(nouveau.Numero > 712, $"numéro {nouveau.Numero}");
     }
 
     /// <summary>Les six fiches du front, rattachées aux comptes (dans le même test : le seed n'est créé qu'une fois par base).</summary>
