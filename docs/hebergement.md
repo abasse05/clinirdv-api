@@ -160,6 +160,31 @@ curl -s http://127.0.0.1:8080/sante
 6. Render termine le TLS (HTTPS public, `https://<service>.onrender.com`). Côté Next.js : `API_URL=https://<service>.onrender.com`, et la même `Bff__Cle`.
 7. Le front peut être hébergé ailleurs (Vercel, Render…) : seul son serveur appelle l’API, jamais le navigateur, donc aucun réglage CORS n’est nécessaire.
 
+## Front sur plusieurs instances (Vercel)
+
+**Compatible avec l’API actuelle, avec une réserve.** Vérifié le 30 décembre 2026 avec deux processus Next.js face à cette API ; aucun déploiement sur Vercel n’a été fait.
+
+Le BFF garde les jetons dans un cookie chiffré et sérialise les rafraîchissements dans chaque processus. Sur Vercel, plusieurs instances répondent en même temps sans mémoire commune : deux d’entre elles peuvent présenter le même jeton de rafraîchissement, qui ne sert qu’une fois.
+
+Ce que fait l’API (`ServiceAuthentification.RafraichirAsync`, `ReglesSession.MargeReutilisation`) quand un jeton déjà utilisé revient :
+- **dans les 30 s** : 401 « Session expirée », sans nouveaux jetons et sans révoquer la session ;
+- **après 30 s** : toute la session est révoquée (vol présumé).
+
+Résultat des essais :
+- **Rafraîchissements simultanés : la session survit** (8 essais sur 8). L’instance perdante ne touche pas au cookie et fait réessayer le navigateur une fois, avec le cookie de la gagnante.
+- **Ancien jeton rejoué après 30 s sur une autre instance : session révoquée**, l’utilisateur se reconnecte. Cela arrive si la réponse qui portait le nouveau cookie s’est perdue.
+
+Avec **une seule instance** du front (VPS, Render), aucun de ces cas ne se pose : c’est le choix le plus simple.
+
+### Changements possibles côté API
+
+Non faits. À décider au lot déploiement selon l’hébergement : utiles seulement si le BFF tourne sur plusieurs instances.
+
+1. **Pendant la marge de 30 s, renvoyer une paire de jetons valide au lieu d’un 401.** Supprime le réessai du navigateur. En contrepartie, un jeton volé reste utilisable pendant ces 30 s.
+2. **Après la marge, ne pas révoquer si le jeton de remplacement n’a jamais servi.** Couvre la réponse perdue. Sans changer l’API, un registre partagé entre les instances du front (Redis) donne le même résultat.
+
+Côté front, `PROXYS_DE_CONFIANCE` règle la lecture de l’IP du navigateur (`X-Ip-Client`), utilisée ici pour le blocage de connexion et le journal. La valeur par défaut, 1, devrait convenir à Vercel ; à vérifier au déploiement.
+
 ## Rotation des secrets
 
 - **Clé du BFF**, sans coupure :
