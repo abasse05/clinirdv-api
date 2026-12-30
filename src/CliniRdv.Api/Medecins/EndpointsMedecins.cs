@@ -113,7 +113,7 @@ public static class EndpointsMedecins
     {
         if (!ActeurHttp.EssayerLire(contexte, out var acteur)) return Problemes.Resultat(Problemes.SessionExpiree());
         if (!Guid.TryParse(id, out var medecinId)) return IdInvalide();
-        if (!JourClinique.EssayerLireJourIso(contexte.Request.Query["date"].FirstOrDefault(), out var jour))
+        if (!JourClinique.EssayerLireJourCalculable(contexte.Request.Query["date"].FirstOrDefault(), out var jour))
             return Problemes.RequeteInvalide("Le paramètre « date » est obligatoire, au format AAAA-MM-JJ.");
         return await service.CreneauxAsync(acteur, medecinId, jour, ct) switch
         {

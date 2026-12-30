@@ -43,8 +43,8 @@ public static partial class EndpointsRendezVous
     {
         if (!ActeurHttp.EssayerLire(contexte, out var acteur)) return Problemes.Resultat(Problemes.SessionExpiree());
         var requete = contexte.Request.Query;
-        if (!JourClinique.EssayerLireJourIso(requete["du"].FirstOrDefault(), out var du)
-            || !JourClinique.EssayerLireJourIso(requete["au"].FirstOrDefault(), out var au))
+        if (!JourClinique.EssayerLireJourCalculable(requete["du"].FirstOrDefault(), out var du)
+            || !JourClinique.EssayerLireJourCalculable(requete["au"].FirstOrDefault(), out var au))
             return Problemes.RequeteInvalide("Les paramètres « du » et « au » sont obligatoires, au format AAAA-MM-JJ.");
         var jours = au.DayNumber - du.DayNumber + 1;
         if (jours < 1) return Problemes.RequeteInvalide("La date « du » doit précéder ou égaler la date « au ».");
