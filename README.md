@@ -10,7 +10,21 @@ Seul le serveur Next.js du front (BFF, dépôt `clinirdv-web`) appelle cette API
 | **Médecin** | Son agenda et ses patients uniquement |
 | **Admin** | Tout, plus les comptes, les médecins et le journal d’audit |
 
-État : **lot 1** livré (socle et authentification).
+## État
+
+Les cinq lots prévus sont livrés. Le front n’est pas encore branché : il tourne sur ses données de démonstration.
+
+| Lot | Contenu |
+|---|---|
+| **1** | Socle et authentification : jetons à rotation, blocage après 5 échecs, mot de passe temporaire |
+| **2** | Médecins (fiches, horaires) et comptes |
+| **3** | Patients : recherche, dossier, historique, doublons possibles |
+| **4** | Rendez-vous : prise, reprogrammation, arrivée, statut, annulation ; deux RDV ne peuvent pas se chevaucher, la base le garantit |
+| **5** | Statistiques d’activité et lecture du journal d’audit |
+
+Suite : [`docs/branchement-front.md`](docs/branchement-front.md) (ce que le front doit changer) et [`docs/finitions.md`](docs/finitions.md) (fonctions reportées, mode vitrine, SMS).
+
+**Pour comprendre le code** : [`docs/apprendre.md`](docs/apprendre.md) explique les notions .NET du projet, situées dans le code et comparées à Django.
 
 ## Installation (développement)
 
@@ -40,19 +54,38 @@ Ce sont les mêmes comptes que ceux du front.
 
 Six autres comptes complètent la liste du front, dont deux désactivés. Le seed ne modifie jamais un compte existant.
 
-## Routes (lot 1)
+## Commandes
 
-Toutes les routes, sauf `/sante*`, exigent l’en-tête `X-Cle-Bff` (clé partagée avec le BFF). Le BFF transmet aussi l’IP du navigateur dans `X-Ip-Client`.
-
-| Route | Rôle |
+| Commande | Effet |
 |---|---|
-| `GET /sante` | Le processus répond (sans base, sans clé). |
-| `GET /sante/bd` | PostgreSQL répond. |
-| `POST /auth/connexion` | `{ email, motDePasse }` → utilisateur, jetons, `doitChangerMotDePasse`. |
-| `POST /auth/rafraichissement` | `{ jetonRafraichissement }` → nouvelle paire de jetons (rotation). |
-| `POST /auth/deconnexion` | `{ jetonRafraichissement }` → 204, la session est révoquée. |
-| `GET /auth/compte` | Compte connecté (`Authorization: Bearer`). |
-| `POST /auth/mot-de-passe` | `{ actuel?, nouveau }` → nouvelle paire de jetons ; les autres sessions sont révoquées. |
+| `dotnet run --project src/CliniRdv.Api` | Démarre l’API sur `http://localhost:5080`. |
+| `dotnet run --project src/CliniRdv.Api -- migrer` | Applique les migrations en attente, puis s’arrête. Elles ne s’appliquent jamais toutes seules : à relancer après chaque mise à jour du code. |
+| `Demo__Activer=true dotnet run --project src/CliniRdv.Api -- reinitialiser-demo` | Recale les 381 RDV de démonstration sur la semaine courante, s’ils n’y sont pas déjà, puis s’arrête. Ne touche pas aux RDV créés à la main. |
+| `Demo__Activer=true dotnet run --project src/CliniRdv.Api -- reinitialiser-demo --forcer` | Pareil, même s’ils sont déjà sur la bonne semaine : les RDV de démo reviennent à leur état de départ. |
+
+Le démarrage avec `Demo__Activer=true` fait déjà ce recalage. La commande sert à une démo qui reste allumée plusieurs semaines ; elle demande que l’API ait démarré une fois avec la démo.
+
+## Routes
+
+Toutes les routes, sauf `/sante*`, exigent l’en-tête `X-Cle-Bff` (clé partagée avec le BFF). Le BFF transmet aussi l’IP du navigateur dans `X-Ip-Client`. Un Médecin ne voit que sa fiche, ses RDV et ses patients.
+
+| Domaine | Routes | Rôles |
+|---|---|---|
+| Santé | `GET /sante`, `GET /sante/bd` | sans clé ni jeton |
+| Authentification | `POST /auth/connexion`, `/auth/rafraichissement`, `/auth/deconnexion` | sans jeton d’accès |
+| | `GET /auth/compte`, `POST /auth/mot-de-passe` | tous |
+| Médecins | `GET /medecins`, `/medecins/{id}`, `/medecins/{id}/creneaux` | tous |
+| | `GET /medecins/{id}/a-reprogrammer` | Secrétaire, Admin |
+| | `POST /medecins`, `PATCH /medecins/{id}` | Admin |
+| Comptes | `GET /comptes`, `/comptes/{id}` ; `POST /comptes` ; `PATCH /comptes/{id}` ; `POST /comptes/{id}/reinitialisation` | Admin |
+| Patients | `GET /patients`, `/patients/{id}`, `/patients/{id}/historique` | tous |
+| | `POST /patients`, `PATCH /patients/{id}` | Secrétaire, Admin |
+| Rendez-vous | `GET /rendez-vous`, `/rendez-vous/{id}` ; `POST /rendez-vous/{id}/statut`, `/annulation`, `/restauration` | tous |
+| | `POST /rendez-vous` ; `PATCH /rendez-vous/{id}/creneau` ; `POST` et `DELETE /rendez-vous/{id}/arrivee` | Secrétaire, Admin |
+| Statistiques | `GET /statistiques/activite` | Admin |
+| Journal d’audit | `GET /audit`, `/audit/{id}` (lecture seule) | Admin |
+
+Formes JSON et codes d’erreur de chaque route : [`docs/branchement-front.md`](docs/branchement-front.md).
 
 Les erreurs sont toujours au format ProblemDetails (RFC 9457), avec les types et les messages attendus par le front.
 
@@ -65,16 +98,26 @@ dotnet test       # tests unitaires + tests d’intégration sur un vrai Postgre
 
 Les tests d’intégration créent une base jetable `clinirdv_tests_*` avec le rôle `devapi` (user-secret `Tests:Postgres`, ou variable `CLINIRDV_TESTS_PG`) et la suppriment à la fin. Sans configuration, ils démarrent PostgreSQL dans Docker avec Testcontainers.
 
-## Structure
+## Architecture
 
 ```
-src/CliniRdv.Domaine/         entités et règles métier pures
-src/CliniRdv.Infrastructure/  EF Core + PostgreSQL, migrations, hachage, jetons, services, seed
-src/CliniRdv.Api/             hôte ASP.NET Core : conventions HTTP, endpoints, commandes migrer et sante
-tests/CliniRdv.Tests/         tests unitaires et d’intégration (xUnit v3)
-scripts/                      préparation de l’environnement local
-docs/hebergement.md           déploiement : VPS (docker compose), Render + Neon
-docs/branchement-front.md     contrat avec le BFF : ce que le front devra changer au branchement
+navigateur ──> serveur Next.js (BFF) ──> API .NET ──> PostgreSQL
+               cookie de session         jetons, règles, journal
 ```
+
+La solution compte trois projets, plus les tests. Chacun ne connaît que ceux qu’il cite, et le compilateur y veille :
+
+```
+src/CliniRdv.Domaine/         entités et règles métier pures ; ne dépend de rien
+src/CliniRdv.Infrastructure/  dépend du Domaine : EF Core et PostgreSQL, migrations, sécurité, un service par domaine, démo
+src/CliniRdv.Api/             dépend des deux : endpoints HTTP, erreurs, contrôle d’accès, commandes
+tests/CliniRdv.Tests/         règles testées sans base, routes testées sur un vrai PostgreSQL (xUnit v3)
+scripts/                      préparation de l’environnement local
+docs/                         apprendre.md, branchement-front.md, finitions.md, hebergement.md
+```
+
+Une requête suit toujours le même chemin : l’endpoint lit et vérifie la forme, le service applique les règles du Domaine et enregistre, puis l’endpoint traduit le résultat en réponse HTTP.
+
+Déploiement (VPS avec docker compose, ou Render et Neon) : [`docs/hebergement.md`](docs/hebergement.md).
 
 Conventions détaillées, règles de sécurité et contrat avec le BFF : [`CLAUDE.md`](CLAUDE.md).
