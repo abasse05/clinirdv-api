@@ -21,8 +21,8 @@ API .NET 10 de **CliniRdv**, l'application de rendez-vous de la **Clinique Les P
   - **lot 1** : socle et authentification ;
   - **lot 2** : médecins et comptes (Admin) ;
   - **lot 3** : patients (liste avec recherche et pagination, fiche, historique, création et modification avec doublons possibles) ;
-  - **lot 4** : rendez-vous (liste, fiche, créneaux d'un médecin, prise, reprogrammation, arrivée, statut, annulation, restauration), anti double réservation par contraintes d'exclusion, RDV de démo recalés sur la semaine courante.
-  - Lots suivants : journal (lecture), statistiques.
+  - **lot 4** : rendez-vous (liste, fiche, créneaux d'un médecin, prise, reprogrammation, arrivée, statut, annulation, restauration), anti double réservation par contraintes d'exclusion, RDV de démo recalés sur la semaine courante ;
+  - **lot 5** : statistiques d'activité et lecture du journal d'audit (Admin). C'est le dernier lot : ce qui reste est dans `docs/finitions.md`, et le branchement du front dans `docs/branchement-front.md` (récapitulatif final).
 - **Points d'extension des lots 2 et 3, branchés au lot 4** : `ISourceRendezVousMedecin` → `SourceRendezVousMedecinEf` (`Infrastructure/Medecins/`), `ISourceRendezVousPatient` → `SourceRendezVousPatientEf` (`Infrastructure/Patients/`), enregistrés dans `InjectionDependances`. Les tests des patients substituent encore une source en mémoire (`FabriquePatients`).
 - **Identité du patient et du médecin dans un RDV** : jamais recopiée. Le RDV garde `patient_id` et `medecin_id`, et les lectures joignent le dossier et la fiche (`ServiceRendezVous.Lus`) : un changement de nom ou de téléphone suit sans changer la version du RDV.
 
@@ -33,11 +33,11 @@ CliniRdv.slnx
 src/CliniRdv.Domaine/          entités et règles pures (aucune dépendance) : Comptes/, Medecins/, Patients/, RendezVous/,
                                Sessions/, Audit/, Regles/
 src/CliniRdv.Infrastructure/   EF Core + Npgsql (Persistance/, Migrations/), Securite/ (hachage, JWT, jetons opaques),
-                               Auth/, Medecins/, Comptes/, Patients/, RendezVous/ (services), Demo/ (seed, RDV de démo
-                               embarqués et leur recalage), Maintenance/ (nettoyage horaire)
+                               Auth/, Medecins/, Comptes/, Patients/, RendezVous/, Statistiques/, Audit/ (services),
+                               Demo/ (seed, RDV de démo embarqués et leur recalage), Maintenance/ (nettoyage horaire)
 src/CliniRdv.Api/              hôte ASP.NET Core en Minimal API : Http/ (conventions communes, IfMatch), Auth/, Medecins/,
-                               Comptes/, Patients/, RendezVous/, Sante/, Demarrage/ (commandes migrer, reinitialiser-demo
-                               et sante), Program.cs (pipeline)
+                               Comptes/, Patients/, RendezVous/, Statistiques/, Audit/, Sante/, Demarrage/ (commandes
+                               migrer, reinitialiser-demo et sante), Program.cs (pipeline)
 tests/CliniRdv.Tests/          xUnit v3 : Unitaires/ (règles), Integration/ (WebApplicationFactory + vrai PostgreSQL)
 scripts/postgres-local.sh      base locale et user-secrets
 docs/hebergement.md            VPS (docker compose), Render + Neon
@@ -60,6 +60,9 @@ docs/apprendre.md              les notions .NET du projet, expliquées et situé
   - Recherche des patients : colonnes normalisées en C# (`Patient.Recherche`, `CleIdentite`), écrites avec l'édition, et index GIN `pg_trgm`. Tri : collation ICU non déterministe `fr_base` sur `nom` et `prenoms`.
   - Numéro de dossier : identité `BY DEFAULT`, tiré par `nextval` avant l'insertion ; le seed fait `setval` après ses numéros fixes. Les tests redémarrent l'identité à 100 000.
   - RDV : deux contraintes d'exclusion (`btree_gist`, `tstzrange(debut, fin, '[)')`, par médecin et par patient, RDV non annulés), écrites en SQL dans la migration `Lot4RendezVous`. Avant d'écrire un créneau : transaction, `FOR SHARE` sur la fiche médecin (la modification de fiche prend `FOR UPDATE`), puis verrous consultatifs `pg_advisory_xact_lock` sur le médecin et le patient, dans l'ordre des clés (sinon interblocages 40P01). 23P01 et 40P01 → nouvelle tentative, qui relit et répond le 409 habituel.
+  - Statistiques : agrégats en SQL (`GROUP BY`), dans une transaction *Repeatable Read* (un seul instantané, donc des sommes égales au total) ; seuls les jours et heures à zéro sont ajoutés en C# (`ReglesStatistiques`).
+  - Journal : lu par `ServiceAudit`, sans aucune méthode d'écriture. Tri total `(date, numero)` décroissant, servi par deux index composés ; mesurer par `EXPLAIN` avant d'en ajouter un (`docs/apprendre.md` § 18.5).
+  - Plage de jours : bornes `[JourClinique.Minuit(du), JourClinique.Minuit(au + 1 jour)[` sur la colonne brute. Un jour reçu de l'URL se lit par `JourClinique.EssayerLireJourCalculable` (années 1 et 9999 refusées, sinon débordement et 500).
   - Changement de statut à restaurer : table `changements_statut_rdv` (avec `version_apres`), jamais dans la ligne versionnée du RDV.
 
 ## Conventions

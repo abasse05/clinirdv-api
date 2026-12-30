@@ -30,4 +30,14 @@ public static class JourClinique
             && valeur.All(c => char.IsAsciiDigit(c) || c == '-')
             && DateOnly.TryParseExact(valeur, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out jour);
     }
+
+    /// <summary>
+    /// Jour ISO valide sur lequel on peut calculer une plage (veille, lendemain, mois précédent) : les années 1 et 9999
+    /// sont refusées, car <see cref="DateOnly"/> déborderait (exception, donc 500) aux limites du calendrier.
+    /// </summary>
+    public static bool EssayerLireJourCalculable(string? valeur, out DateOnly jour) =>
+        EssayerLireJourIso(valeur, out jour) && jour.Year is > 1 and < 9999;
+
+    /// <summary>Minuit d'un jour, heure de la clinique.</summary>
+    public static DateTimeOffset Minuit(DateOnly jour) => new(jour.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
 }

@@ -12,6 +12,8 @@ namespace CliniRdv.Domaine.Regles;
 public static class FormatMedecin
 {
     private static readonly string[] JoursAbreges = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
+    private static readonly string[] JoursLongs = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+    private static readonly string[] MoisLongs = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
     private static readonly string[] MoisAbreges = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 
     /// <summary>« 08h », « 08h30 » (<c>formatHeureHoraire</c>).</summary>
@@ -71,6 +73,20 @@ public static class FormatMedecin
     {
         var jour = JourClinique.Jour(instant);
         return $"{JoursAbreges[(int)jour.DayOfWeek]} {jour.Day.ToString(CultureInfo.InvariantCulture)} {MoisAbreges[jour.Month - 1]}";
+    }
+
+    /// <summary>« lundi 14 décembre » (<c>formatJourDate</c>).</summary>
+    public static string JourDate(DateOnly jour) =>
+        $"{JoursLongs[(int)jour.DayOfWeek]} {jour.Day.ToString(CultureInfo.InvariantCulture)} {MoisLongs[jour.Month - 1]}";
+
+    /// <summary>
+    /// Pourquoi un médecin ne consulte pas : « En congé jusqu’au lundi 14 décembre », « En formation », sinon « Inactif »
+    /// (<c>libelleInactivite</c>).
+    /// </summary>
+    public static string LibelleInactivite(string? motif, DateOnly? dateRetour)
+    {
+        var texte = string.IsNullOrWhiteSpace(motif) ? "Inactif" : motif.Trim();
+        return dateRetour is { } retour ? $"{texte} jusqu’au {JourDate(retour)}" : texte;
     }
 
     /// <summary>« 09h30 » (<c>formatHeure</c>), heure locale d'Abidjan.</summary>

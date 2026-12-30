@@ -101,16 +101,17 @@ namespace CliniRdv.Infrastructure.Persistance.Migrations
                     b.HasKey("Id")
                         .HasName("pk_journal_audit");
 
-                    b.HasIndex("Date")
-                        .IsDescending()
-                        .HasDatabaseName("ix_journal_audit_date");
-
                     b.HasIndex("Numero")
                         .IsUnique()
                         .HasDatabaseName("ix_journal_audit_numero");
 
-                    b.HasIndex("UtilisateurId")
-                        .HasDatabaseName("ix_journal_audit_utilisateur_id");
+                    b.HasIndex("Date", "Numero")
+                        .IsDescending()
+                        .HasDatabaseName("ix_journal_audit_date_numero");
+
+                    b.HasIndex("UtilisateurId", "Date", "Numero")
+                        .IsDescending(false, true, true)
+                        .HasDatabaseName("ix_journal_audit_utilisateur_id_date_numero");
 
                     b.ToTable("journal_audit", (string)null);
                 });

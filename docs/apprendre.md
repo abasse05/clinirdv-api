@@ -1,13 +1,14 @@
 # Apprendre .NET avec CliniRdv
 
-Ce document reprend les notions .NET utilisées dans l'API, lot par lot. Pour chacune : ce que c'est, l'équivalent Django quand il existe, puis l'endroit du code où la voir. Les numéros de ligne sont ceux du lot où la notion est apparue. Ils peuvent glisser de quelques lignes ensuite : cherchez alors le nom cité.
+Ce document reprend les notions .NET utilisées dans l'API, lot par lot. Pour chacune : ce que c'est, l'équivalent Django quand il existe, puis l'endroit du code où la voir. Les numéros de ligne ont été relus au lot 5. Ils peuvent glisser de quelques lignes ensuite : cherchez alors le nom cité.
 
 Notions introduites par lot :
 
 - **lot 1** : §§ 1 à 4, 6 et 7, 8.1, 9, 10.1 et 10.2, 11 et 12 ;
 - **lot 2** : § 5, § 8.2, § 10.3, et les compléments signalés « (lot 2) » ;
 - **lot 3** : § 16 (recherche, pagination, index, séquence, point d'extension) ;
-- **lot 4** : § 17 (contrainte d'exclusion et types range, transactions et verrous, machine à états, remplacement d'une implémentation, démo vivante).
+- **lot 4** : § 17 (contrainte d'exclusion et types range, transactions et verrous, machine à états, remplacement d'une implémentation, démo vivante) ;
+- **lot 5** : § 18 (agrégats et `GROUP BY`, projections, instantané d'une transaction, OFFSET ou curseur, `EXPLAIN`, horloge de test réglable).
 
 ---
 
@@ -33,9 +34,9 @@ Une **solution** (`CliniRdv.slnx`) regroupe plusieurs **projets** (`.csproj`). C
 
 C'est l'équivalent de `settings.py`, `urls.py` et `wsgi.py` réunis, mais écrits en code.
 
-- **Dans le code** : [Program.cs:12](../src/CliniRdv.Api/Program.cs#L12) (builder), [:23-25](../src/CliniRdv.Api/Program.cs#L23-L25) (services), [:27](../src/CliniRdv.Api/Program.cs#L27) (`Build`), [:35-43](../src/CliniRdv.Api/Program.cs#L35-L43) (pipeline), [:45-48](../src/CliniRdv.Api/Program.cs#L45-L48) (routes).
-- **Commandes** : `migrer` et `sante` sont lues dans `args` ([Program.cs:10](../src/CliniRdv.Api/Program.cs#L10), [:30](../src/CliniRdv.Api/Program.cs#L30)) avec un *list pattern* C# (`args is ["migrer", ..]`). C'est l'équivalent de `manage.py migrate`, sans framework de commandes : [Demarrage/Commandes.cs:22](../src/CliniRdv.Api/Demarrage/Commandes.cs#L22).
-- **`public partial class Program`** ([Program.cs:54](../src/CliniRdv.Api/Program.cs#L54)) rend la classe générée visible par les tests (§ 12).
+- **Dans le code** : [Program.cs:16](../src/CliniRdv.Api/Program.cs#L16) (builder), [:27-29](../src/CliniRdv.Api/Program.cs#L27-L29) (services), [:31](../src/CliniRdv.Api/Program.cs#L31) (`Build`), [:42-50](../src/CliniRdv.Api/Program.cs#L42-L50) (pipeline), [:52-59](../src/CliniRdv.Api/Program.cs#L52-L59) (routes).
+- **Commandes** : `migrer` et `sante` sont lues dans `args` ([Program.cs:14](../src/CliniRdv.Api/Program.cs#L14), [:34](../src/CliniRdv.Api/Program.cs#L34)) avec un *list pattern* C# (`args is ["migrer", ..]`). C'est l'équivalent de `manage.py migrate`, sans framework de commandes : [Demarrage/Commandes.cs:22](../src/CliniRdv.Api/Demarrage/Commandes.cs#L22).
+- **`public partial class Program`** ([Program.cs:65](../src/CliniRdv.Api/Program.cs#L65)) rend la classe générée visible par les tests (§ 12).
 
 ## 3. Configuration et Options
 
@@ -54,7 +55,7 @@ Le double tiret bas sert de séparateur : `Jwt__CleSignature` correspond à la c
   - `IValidateOptions<T>` : validation en code, par exemple pour vérifier qu'une clé base64 fait au moins 32 octets.
   - `ValidateOnStart()` : l'application **refuse de démarrer** si la configuration est fausse, au lieu d'échouer à la première requête.
 - **Dans le code** :
-  - [InjectionDependances.cs:18](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L18) (`OptionsBaseDeDonnees`) et [:32-34](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L32-L34) (`Bind` et validation) ;
+  - [InjectionDependances.cs:22](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L22) (`OptionsBaseDeDonnees`) et [:36-38](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L36-L38) (`Bind` et validation) ;
   - [Securite/OptionsJwt.cs:9](../src/CliniRdv.Infrastructure/Securite/OptionsJwt.cs#L9) et le validateur [:24](../src/CliniRdv.Infrastructure/Securite/OptionsJwt.cs#L24) ;
   - utilisation : on injecte `IOptions<OptionsJwt>`, comme dans [Securite/EmetteurJetons.cs:25](../src/CliniRdv.Infrastructure/Securite/EmetteurJetons.cs#L25).
 
@@ -71,8 +72,8 @@ Une classe déclare ce dont elle a besoin dans son constructeur. Le conteneur fo
 - **Django** : pas de conteneur ; on importe un module ou une fonction. Le plus proche d'un *scoped* est l'objet `request`, ou une connexion de base par requête.
 - **Règle à retenir** : un singleton ne doit jamais garder une référence à un service *scoped*, car il garderait le `DbContext` d'une requête terminée. Un service d'arrière-plan crée donc son propre *scope* ([Maintenance/NettoyageSessions.cs:23](../src/CliniRdv.Infrastructure/Maintenance/NettoyageSessions.cs#L23), `IServiceScopeFactory`).
 - **Dans le code** :
-  - enregistrements dans [InjectionDependances.cs:40-58](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L40-L58) ;
-  - `TryAdd…` (lignes [44](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L44) et [56](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L56)) : n'enregistre que si rien n'a été enregistré avant. Une autre couche peut ainsi fournir sa propre implémentation sans doublon. Les tests, eux, retirent l'horloge système puis enregistrent la leur (`RemoveAll` + `AddSingleton`, voir § 15) ;
+  - enregistrements dans [InjectionDependances.cs:48-69](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L48-L69) ;
+  - `TryAdd…` (ligne [48](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L48)) : n'enregistre que si rien n'a été enregistré avant. Une autre couche peut ainsi fournir sa propre implémentation sans doublon. Les tests, eux, retirent l'horloge système puis enregistrent la leur (`RemoveAll` + `AddSingleton`, voir § 15) ;
   - **constructeurs primaires** (C# 12) : `public sealed class SeedDemo(CliniRdvDbContext db, HacheurMotDePasse hacheur, …)` ([Demo/SeedDemo.cs:28](../src/CliniRdv.Infrastructure/Demo/SeedDemo.cs#L28)). Les paramètres sont les dépendances ;
   - **paramètres d'endpoint** : un service enregistré peut apparaître directement dans la signature d'un handler. Exemple : `ServiceMedecins service, TimeProvider horloge` dans [Medecins/EndpointsMedecins.cs:72](../src/CliniRdv.Api/Medecins/EndpointsMedecins.cs#L72).
 - **Interface comme point d'extension (lot 2)** : [Medecins/ISourceRendezVousMedecin.cs:21](../src/CliniRdv.Infrastructure/Medecins/ISourceRendezVousMedecin.cs#L21). On enregistre aujourd'hui `AucunRendezVous`. Au lot Rendez-vous, on changera **une ligne** d'enregistrement, sans toucher au service des médecins.
@@ -82,14 +83,14 @@ Une classe déclare ce dont elle a besoin dans son constructeur. Le conteneur fo
 Une classe qui hérite de `BackgroundService` tourne pendant toute la vie de l'application. Ici, le nettoyage horaire des sessions expirées en est un : `PeriodicTimer` réglé sur l'horloge injectée, puis `ExecuteDeleteAsync`, qui exécute un `DELETE … WHERE` sans charger les lignes.
 
 - **Django** : une tâche Celery *beat* ou un *cron* qui lance une commande `manage.py`. Ici, pas de processus séparé.
-- **Dans le code** : [Maintenance/NettoyageSessions.cs:22](../src/CliniRdv.Infrastructure/Maintenance/NettoyageSessions.cs#L22), [:31](../src/CliniRdv.Infrastructure/Maintenance/NettoyageSessions.cs#L31), [:58](../src/CliniRdv.Infrastructure/Maintenance/NettoyageSessions.cs#L58) ; enregistrement par `AddHostedService` dans [InjectionDependances.cs:58](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L58).
+- **Dans le code** : [Maintenance/NettoyageSessions.cs:22](../src/CliniRdv.Infrastructure/Maintenance/NettoyageSessions.cs#L22), [:31](../src/CliniRdv.Infrastructure/Maintenance/NettoyageSessions.cs#L31), [:58](../src/CliniRdv.Infrastructure/Maintenance/NettoyageSessions.cs#L58) ; enregistrement par `AddHostedService` dans [InjectionDependances.cs:69](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L69).
 
 ## 6. Middlewares : le pipeline HTTP
 
 Chaque requête traverse les middlewares **dans l'ordre où ils sont déclarés**, et la réponse repart en sens inverse. Un middleware peut répondre lui-même et court-circuiter la suite : `ProtectionBff` répond 401 sans clé, et la requête n'atteint jamais le routage.
 
 - **Django** : exactement la liste `MIDDLEWARE` de `settings.py`, dans le même esprit : l'ordre compte.
-- **Dans le code** : [Program.cs:35-43](../src/CliniRdv.Api/Program.cs#L35-L43). Chaque ligne y est commentée.
+- **Dans le code** : [Program.cs:42-50](../src/CliniRdv.Api/Program.cs#L42-L50). Chaque ligne y est commentée.
 - **Écrire un middleware** : une classe qui reçoit `RequestDelegate suivant` et expose `InvokeAsync(HttpContext)`. Exemples :
   - [Http/EnTetesSecurite.cs:8](../src/CliniRdv.Api/Http/EnTetesSecurite.cs#L8) : en-têtes posés sur toutes les réponses ;
   - [Http/ProtectionBff.cs:48](../src/CliniRdv.Api/Http/ProtectionBff.cs#L48) : clé partagée comparée en temps constant (`CryptographicOperations.FixedTimeEquals`, [:66](../src/CliniRdv.Api/Http/ProtectionBff.cs#L66)).
@@ -131,7 +132,7 @@ Une **politique** est un ensemble d'exigences nommé. On l'attache à une route 
 
 ## 9. L'horloge injectée (`TimeProvider`)
 
-On ne lit jamais `DateTime.UtcNow` : on demande `TimeProvider` et on appelle `horloge.GetUtcNow()` ([Medecins/ServiceMedecins.cs:62](../src/CliniRdv.Infrastructure/Medecins/ServiceMedecins.cs#L62)). En production, c'est `TimeProvider.System` ([InjectionDependances.cs:44](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L44)). En test, `FakeTimeProvider` permet d'avancer le temps à la demande ([tests/…/FabriqueApi.cs:21](../tests/CliniRdv.Tests/Integration/FabriqueApi.cs#L21), `Horloge.Advance(...)` dans [SessionTests.cs:53](../tests/CliniRdv.Tests/Integration/SessionTests.cs#L53)).
+On ne lit jamais `DateTime.UtcNow` : on demande `TimeProvider` et on appelle `horloge.GetUtcNow()` ([Medecins/ServiceMedecins.cs:62](../src/CliniRdv.Infrastructure/Medecins/ServiceMedecins.cs#L62)). En production, c'est `TimeProvider.System` ([InjectionDependances.cs:48](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L48)). En test, `FakeTimeProvider` permet d'avancer le temps à la demande ([tests/…/FabriqueApi.cs:21](../tests/CliniRdv.Tests/Integration/FabriqueApi.cs#L21), `Horloge.Advance(...)` dans [SessionTests.cs:53](../tests/CliniRdv.Tests/Integration/SessionTests.cs#L53)).
 
 - **Django** : `freezegun` ou `time-machine`, qui remplacent l'horloge globale. Ici, rien n'est modifié en douce : l'horloge est une dépendance comme une autre.
 
@@ -140,8 +141,8 @@ On ne lit jamais `DateTime.UtcNow` : on demande `TimeProvider` et on appelle `ho
 ### 10.1 DbContext, Fluent API et conventions (lot 1)
 
 - **`DbContext`** : l'unité de travail. Il suit les entités chargées, puis `SaveChangesAsync` écrit tous les changements dans une transaction ([Persistance/CliniRdvDbContext.cs:14](../src/CliniRdv.Infrastructure/Persistance/CliniRdvDbContext.cs#L14)). Il est *scoped* : un par requête.
-- **Fluent API** : le mapping est décrit à part, dans des `IEntityTypeConfiguration<T>` ([Persistance/Configurations.cs:47](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L47)). Les classes du Domaine restent des objets C# ordinaires, sans attributs. **Django** : c'est l'inverse, le modèle *est* la table (`models.Model`, `Meta`).
-- **Conventions** : snake_case par `UseSnakeCaseNamingConvention` ([InjectionDependances.cs:67](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L67)), énumérations stockées en texte (`ConfigureConventions`, [CliniRdvDbContext.cs:27](../src/CliniRdv.Infrastructure/Persistance/CliniRdvDbContext.cs#L27)). Les `DateTimeOffset` deviennent des `timestamptz` par défaut avec Npgsql, qui exige qu'ils soient en UTC.
+- **Fluent API** : le mapping est décrit à part, dans des `IEntityTypeConfiguration<T>` ([Persistance/Configurations.cs:49](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L49)). Les classes du Domaine restent des objets C# ordinaires, sans attributs. **Django** : c'est l'inverse, le modèle *est* la table (`models.Model`, `Meta`).
+- **Conventions** : snake_case par `UseSnakeCaseNamingConvention` ([InjectionDependances.cs:78](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L78)), énumérations stockées en texte (`ConfigureConventions`, [CliniRdvDbContext.cs:27](../src/CliniRdv.Infrastructure/Persistance/CliniRdvDbContext.cs#L27)). Les `DateTimeOffset` deviennent des `timestamptz` par défaut avec Npgsql, qui exige qu'ils soient en UTC.
 - **Requêtes LINQ** : `db.Medecins.AsNoTracking().Where(filtre).Select(...)` ([ServiceMedecins.cs:24](../src/CliniRdv.Infrastructure/Medecins/ServiceMedecins.cs#L24)) est traduit en SQL. `AsNoTracking` ressemble à un `.values()` de Django : lecture seule, sans suivi.
   - Piège rencontré au lot 2 : un `Where` placé **après** une projection vers un objet C# ne se traduit plus en SQL. Le filtre est donc passé avant le `Select`.
 
@@ -154,14 +155,14 @@ On ne lit jamais `DateTime.UtcNow` : on demande `TimeProvider` et on appelle `ho
 
 ### 10.3 Nouveautés du lot 2
 
-- **Collection complexe en jsonb** : `b.ComplexCollection(m => m.Horaires, c => c.ToJson())` ([Configurations.cs:59](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L59)). Les plages horaires (`PlageHoraire`, un `record`, [Domaine/Medecins/PlageHoraire.cs:8](../src/CliniRdv.Domaine/Medecins/PlageHoraire.cs#L8)) sont rangées dans une colonne `jsonb` de la ligne du médecin, sans table séparée. **Django** : un `JSONField`, mais typé.
-  - Le journal d'audit utilise l'ancienne forme, `OwnsMany(...).ToJson()` ([Configurations.cs:122](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L122)).
-- **Type possédé rangé dans sa propre table** : `b.OwnsOne(u => u.Connexion, c => c.ToTable("connexions_comptes"))`, avec `b.Navigation(u => u.Connexion).IsRequired()` ([Configurations.cs:35](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L35)). `ConnexionCompte` ([Domaine/Comptes/ConnexionCompte.cs](../src/CliniRdv.Domaine/Comptes/ConnexionCompte.cs)) n'a pas d'identité propre : EF le charge **automatiquement** avec l'utilisateur (jointure, sans `Include`) et crée sa ligne en même temps que le compte. Modifier `DerniereConnexion` ne produit qu'un `UPDATE connexions_comptes` : la ligne `utilisateurs`, et donc sa version, ne bouge pas.
+- **Collection complexe en jsonb** : `b.ComplexCollection(m => m.Horaires, c => c.ToJson())` ([Configurations.cs:61](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L61)). Les plages horaires (`PlageHoraire`, un `record`, [Domaine/Medecins/PlageHoraire.cs:8](../src/CliniRdv.Domaine/Medecins/PlageHoraire.cs#L8)) sont rangées dans une colonne `jsonb` de la ligne du médecin, sans table séparée. **Django** : un `JSONField`, mais typé.
+  - Le journal d'audit utilise l'ancienne forme, `OwnsMany(...).ToJson()` ([Configurations.cs:172](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L172)).
+- **Type possédé rangé dans sa propre table** : `b.OwnsOne(u => u.Connexion, c => c.ToTable("connexions_comptes"))`, avec `b.Navigation(u => u.Connexion).IsRequired()` ([Configurations.cs:37](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L37)). `ConnexionCompte` ([Domaine/Comptes/ConnexionCompte.cs](../src/CliniRdv.Domaine/Comptes/ConnexionCompte.cs)) n'a pas d'identité propre : EF le charge **automatiquement** avec l'utilisateur (jointure, sans `Include`) et crée sa ligne en même temps que le compte. Modifier `DerniereConnexion` ne produit qu'un `UPDATE connexions_comptes` : la ligne `utilisateurs`, et donc sa version, ne bouge pas.
   - `Utilisateur.DerniereConnexion` reste un raccourci (`get => Connexion.DerniereLe`), ignoré par EF (`b.Ignore`) : le reste du code n'a pas changé.
   - Écarté : l'*entity splitting* (`SplitToTable`), qui répartit les colonnes d'**une** entité sur deux tables. Avec la convention snake_case, EF y redirigeait la clé étrangère des sessions vers la nouvelle table et réutilisait le nom `pk_utilisateurs`.
   - La migration [20261223015714_ConnexionsComptesSeparees](../src/CliniRdv.Infrastructure/Persistance/Migrations/20261223015714_ConnexionsComptesSeparees.cs) a été retouchée à la main (`migrationBuilder.Sql`) pour recopier les dates avant de supprimer l'ancienne colonne : l'outil, lui, aurait perdu les données (il le signale par « may result in the loss of data »).
   - **Django** : un `OneToOneField` vers un modèle `ConnexionCompte`, avec `select_related` à chaque lecture. EF fait la jointure tout seul.
-- **Clé étrangère sans propriété de navigation** : `HasOne<Medecin>().WithMany().HasForeignKey(u => u.MedecinId).OnDelete(Restrict)` ([Configurations.cs:27](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L27)), complétée par un index unique : une fiche a au plus un compte. **Django** : `OneToOneField(null=True, on_delete=PROTECT)`.
+- **Clé étrangère sans propriété de navigation** : `HasOne<Medecin>().WithMany().HasForeignKey(u => u.MedecinId).OnDelete(Restrict)` ([Configurations.cs:29](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L29)), complétée par un index unique : une fiche a au plus un compte. **Django** : `OneToOneField(null=True, on_delete=PROTECT)`.
 - **Violations d'unicité** : deux requêtes simultanées peuvent passer la vérification « e-mail libre ? ». C'est l'index unique qui tranche. On attrape l'erreur PostgreSQL 23505, on regarde le nom de l'index, et on la traduit en 409 ([Persistance/ErreursPostgres.cs:16](../src/CliniRdv.Infrastructure/Persistance/ErreursPostgres.cs#L16) ; utilisation dans [Comptes/ServiceComptes.cs:75](../src/CliniRdv.Infrastructure/Comptes/ServiceComptes.cs#L75) avec un filtre d'exception `catch … when (…)`). **Django** : `except IntegrityError`.
 - **Transaction explicite et verrou consultatif** : pour garantir « toujours au moins un Admin actif », même si deux Admins se désactivent l'un l'autre au même instant ([ServiceComptes.cs:96-97](../src/CliniRdv.Infrastructure/Comptes/ServiceComptes.cs#L96-L97)) :
   - `BeginTransactionAsync` ouvre une transaction ;
@@ -173,7 +174,7 @@ On ne lit jamais `DateTime.UtcNow` : on demande `TimeProvider` et on appelle `ho
 
 Le problème : deux personnes ouvrent la même fiche, et la seconde à enregistrer écrase la première sans le savoir.
 
-1. **`xmin`** : PostgreSQL tient pour chaque ligne une colonne système qui change à chaque écriture. En EF, `uint Version` avec `IsRowVersion()` ([Configurations.cs:30](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L30), [:60](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L60)) en fait un **jeton de concurrence**. Tout `UPDATE` porte alors `WHERE xmin = <valeur lue>`.
+1. **`xmin`** : PostgreSQL tient pour chaque ligne une colonne système qui change à chaque écriture. En EF, `uint Version` avec `IsRowVersion()` ([Configurations.cs:32](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L32), [:62](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L62)) en fait un **jeton de concurrence**. Tout `UPDATE` porte alors `WHERE xmin = <valeur lue>`.
 2. **ETag** : la lecture renvoie cette version dans l'en-tête `ETag: "1234"` ([Http/IfMatch.cs](../src/CliniRdv.Api/Http/IfMatch.cs), `PoserEtag`, appelé dans [EndpointsMedecins.cs:64](../src/CliniRdv.Api/Medecins/EndpointsMedecins.cs#L64)).
 3. **If-Match** : la modification doit renvoyer `If-Match: "1234"` ([IfMatch.cs:20](../src/CliniRdv.Api/Http/IfMatch.cs#L20) ; lecture dans [EndpointsMedecins.cs:76](../src/CliniRdv.Api/Medecins/EndpointsMedecins.cs#L76)).
 4. Le service compare la version reçue à celle lue ([ServiceMedecins.cs:83](../src/CliniRdv.Infrastructure/Medecins/ServiceMedecins.cs#L83)). Si une écriture se glisse entre la lecture et l'enregistrement, PostgreSQL ne met aucune ligne à jour et EF lève `DbUpdateConcurrencyException` ([:104](../src/CliniRdv.Infrastructure/Medecins/ServiceMedecins.cs#L104)). Dans les deux cas : 409 `version-perimee`.
@@ -219,8 +220,8 @@ Au lieu de `logger.LogWarning($"…{x}")`, on déclare une méthode `partial` av
 
 - **Unitaires** : `[Fact]` pour un cas, `[Theory]` + `[InlineData]` pour un même test sur plusieurs entrées ([Unitaires/ReglesHorairesTests.cs:27](../tests/CliniRdv.Tests/Unitaires/ReglesHorairesTests.cs#L27)). C'est `pytest.mark.parametrize`.
 - **Intégration** : `WebApplicationFactory<Program>` démarre la vraie application **en mémoire**, sans port réseau, et fournit un `HttpClient` ([Integration/FabriqueApi.cs:16](../tests/CliniRdv.Tests/Integration/FabriqueApi.cs#L16)). C'est le `django.test.Client`, mais avec tout le pipeline (middlewares, authentification, sérialisation).
-  - `UseSetting` injecte la configuration de test ([FabriqueApi.cs:29-31](../tests/CliniRdv.Tests/Integration/FabriqueApi.cs#L29-L31)) ;
-  - `ConfigureTestServices` remplace des services après `Program.cs`, ici l'horloge ([:37](../tests/CliniRdv.Tests/Integration/FabriqueApi.cs#L37)).
+  - `UseSetting` injecte la configuration de test ([FabriqueApi.cs:34-36](../tests/CliniRdv.Tests/Integration/FabriqueApi.cs#L34-L36)) ;
+  - `ConfigureTestServices` remplace des services après `Program.cs`, ici l'horloge ([:42](../tests/CliniRdv.Tests/Integration/FabriqueApi.cs#L42)).
 - **Fixtures**, l'équivalent des fixtures pytest avec leur *scope* :
   - **d'assembly** : une base PostgreSQL créée et migrée une seule fois pour toute la suite ([BaseDeDonneesTests.cs:11](../tests/CliniRdv.Tests/Integration/BaseDeDonneesTests.cs#L11), `IAsyncLifetime` à la ligne [23](../tests/CliniRdv.Tests/Integration/BaseDeDonneesTests.cs#L23), migration à la ligne [68](../tests/CliniRdv.Tests/Integration/BaseDeDonneesTests.cs#L68)). C'est `scope="session"` ;
   - **de classe** : une application par classe de tests (`IClassFixture<FabriqueMedecins>`, [MedecinsTests.cs:10](../tests/CliniRdv.Tests/Integration/MedecinsTests.cs#L10), et la fabrique dédiée à la ligne [282](../tests/CliniRdv.Tests/Integration/MedecinsTests.cs#L282)). C'est `scope="class"`.
@@ -244,21 +245,21 @@ On calcule donc la forme normalisée **en C#**, avec la fonction déjà portée 
 
 ### 16.2 Index : B-tree, GIN trigramme
 
-- **pg_trgm** découpe un texte en trigrammes (« kou », « oua »…). Un index **GIN** sur ces trigrammes accélère `LIKE '%…%'`, qu'un index B-tree ne sait pas servir. Il est déclaré par `HasPostgresExtension("pg_trgm")` ([CliniRdvDbContext.cs:29](../src/CliniRdv.Infrastructure/Persistance/CliniRdvDbContext.cs#L29)), puis `HasMethod("gin").HasOperators("gin_trgm_ops")` sur `recherche` et sur `telephone` ([Configurations.cs:98-100](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L98-L100)).
+- **pg_trgm** découpe un texte en trigrammes (« kou », « oua »…). Un index **GIN** sur ces trigrammes accélère `LIKE '%…%'`, qu'un index B-tree ne sait pas servir. Il est déclaré par `HasPostgresExtension("pg_trgm")` ([CliniRdvDbContext.cs:29](../src/CliniRdv.Infrastructure/Persistance/CliniRdvDbContext.cs#L29)), puis `HasMethod("gin").HasOperators("gin_trgm_ops")` sur `recherche` et sur `telephone` ([Configurations.cs:99-102](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L99-L102)).
   - La recherche par chiffres devient `telephone LIKE '+225%0708%'` : la suite doit se trouver après l'indicatif, et l'index trigramme sert aussi ([ServicePatients.cs:91](../src/CliniRdv.Infrastructure/Patients/ServicePatients.cs#L91)).
   - **Django** : `GinIndex(fields=["recherche"], opclasses=["gin_trgm_ops"], name=…)` dans `Meta.indexes`, et `TrigramExtension()` dans une migration.
 - **B-tree** pour les égalités et le tri :
   - `telephone` et `cle_identite` pour les doublons possibles (`WHERE telephone = … OR cle_identite = …`) ;
-  - `(nom, prenoms, numero)` pour la page triée ([Configurations.cs:94](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L94)) ;
+  - `(nom, prenoms, numero)` pour la page triée ([Configurations.cs:95](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L95)) ;
   - `cree_le` pour « nouveaux ce mois-ci ».
-- **Piège rencontré** : deux index sur la même colonne (`telephone`, en GIN et en B-tree) exigent chacun un **nom dans le modèle** (`HasIndex(p => p.Telephone, "nom")`). Il faut aussi `HasDatabaseName`, sinon la convention snake_case recalcule le nom en base et les deux index se confondent ([Configurations.cs:96-103](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L96-L103)).
+- **Piège rencontré** : deux index sur la même colonne (`telephone`, en GIN et en B-tree) exigent chacun un **nom dans le modèle** (`HasIndex(p => p.Telephone, "nom")`). Il faut aussi `HasDatabaseName`, sinon la convention snake_case recalcule le nom en base et les deux index se confondent ([Configurations.cs:97-104](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L97-L104)).
 - **Vérifier qu'un index sert** : `EXPLAIN SELECT …`. Sur une petite table, PostgreSQL préfère un parcours complet ; `SET enable_seqscan = off` montre qu'il *sait* utiliser l'index (`Bitmap Index Scan on ix_patients_recherche_trgm`).
 
 ### 16.3 Ordre français : collation ICU non déterministe
 
 Le front trie avec `Intl.Collator("fr", { sensitivity: "base" })` : « eba » < « Ébène » < « Ezan », et « AKA » = « Aka » (on départage alors par prénoms, puis par numéro).
 
-- Côté PostgreSQL, la même règle passe par une **collation ICU** « niveau 1 » (`fr-u-ks-level1`), déclarée par `HasCollation(…, deterministic: false)` ([CliniRdvDbContext.cs:31](../src/CliniRdv.Infrastructure/Persistance/CliniRdvDbContext.cs#L31)) et posée sur les colonnes par `UseCollation("fr_base")` ([Configurations.cs:81-82](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L81-L82)).
+- Côté PostgreSQL, la même règle passe par une **collation ICU** « niveau 1 » (`fr-u-ks-level1`), déclarée par `HasCollation(…, deterministic: false)` ([CliniRdvDbContext.cs:31](../src/CliniRdv.Infrastructure/Persistance/CliniRdvDbContext.cs#L31)) et posée sur les colonnes par `UseCollation("fr_base")` ([Configurations.cs:82-83](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L82-L83)).
 - *Non déterministe* veut dire que deux chaînes différentes peuvent être **égales** : `'Aka' = 'AKA'` est vrai sur ces colonnes. C'est voulu pour le tri. En contrepartie, `LIKE` y est interdit avant PostgreSQL 18 : la recherche passe donc par la colonne `recherche`, qui a la collation par défaut.
 - En C#, le comparateur équivalent est `Noms.FrancaisBase` (`CompareOptions.IgnoreCase | IgnoreNonSpace`, [Noms.cs:17](../src/CliniRdv.Domaine/Regles/Noms.cs#L17)). Il sert à trier les doublons en mémoire.
 - **Django** : `models.CharField(db_collation="fr_base")`, et la collation se crée par `CreateCollation("fr_base", provider="icu", locale="fr-u-ks-level1", deterministic=False)` dans une migration.
@@ -274,7 +275,7 @@ Le front trie avec `Intl.Collator("fr", { sensitivity: "base" })` : « eba » < 
 
 ### 16.5 Numéros de dossier : identité PostgreSQL et `setval`
 
-- `UseIdentityByDefaultColumn()` ([Configurations.cs:79](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L79)) crée `numero integer GENERATED BY DEFAULT AS IDENTITY`. Contrairement à `ALWAYS`, une valeur explicite est acceptée : le seed garde ainsi les numéros du front (P-00412).
+- `UseIdentityByDefaultColumn()` ([Configurations.cs:80](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L80)) crée `numero integer GENERATED BY DEFAULT AS IDENTITY`. Contrairement à `ALWAYS`, une valeur explicite est acceptée : le seed garde ainsi les numéros du front (P-00412).
 - **Numéro tiré avant l'insertion** : le libellé du journal (« · n° P-00713 ») est écrit dans la même transaction que le dossier. Le service lit donc `nextval(...)` d'abord, par `SqlQuery<int>` ([ServicePatients.cs:224-227](../src/CliniRdv.Infrastructure/Patients/ServicePatients.cs#L224-L227)). La colonne doit s'appeler `Value`, convention d'EF pour les requêtes scalaires.
 - **`setval`** : après des insertions explicites, la séquence ne bouge pas. Sans correction, la prochaine création tirerait 1, 2, 3… jusqu'à heurter P-00087. Le seed la replace sur le plus grand numéro ([Demo/SeedDemo.cs:230-232](../src/CliniRdv.Infrastructure/Demo/SeedDemo.cs#L230-L232)). `ExecuteSqlAsync($"…")` paramètre les valeurs interpolées.
 - Dans les tests, la base partagée redémarre l'identité à 100 000 ([BaseDeDonneesTests.cs:72](../tests/CliniRdv.Tests/Integration/BaseDeDonneesTests.cs#L72)), pour qu'un dossier de test ne prenne jamais un numéro du seed.
@@ -283,8 +284,8 @@ Le front trie avec `Intl.Collator("fr", { sensitivity: "base" })` : « eba » < 
 ### 16.6 Point d'extension et faux en test
 
 - `ISourceRendezVousPatient` ([Patients/ISourceRendezVousPatient.cs:36](../src/CliniRdv.Infrastructure/Patients/ISourceRendezVousPatient.cs#L36)) isole ce qui dépend des RDV : le périmètre du médecin, les repères et l'historique.
-  - Aujourd'hui, `AucunRendezVousPatient` renvoie des listes vides ; il est enregistré par `TryAddScoped` ([InjectionDependances.cs:61](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L61)).
-  - Au lot Rendez-vous, une implémentation EF Core a pris sa place, sans toucher au service ni aux règles (§ 17.4).
+  - Au lot 3, `AucunRendezVousPatient` renvoyait des listes vides ; il était enregistré par `TryAddScoped`.
+  - Au lot 4, une implémentation EF Core a pris sa place, sans toucher au service ni aux règles (§ 17.4).
 - Les tests remplacent la source par `SourceRendezVousDeTest`, une liste en mémoire ([Integration/PatientsDeTest.cs:19](../tests/CliniRdv.Tests/Integration/PatientsDeTest.cs#L19)) : `RemoveAll` puis `AddSingleton` dans `ConfigureTestServices` ([:50](../tests/CliniRdv.Tests/Integration/PatientsDeTest.cs#L50)). Le périmètre du médecin et les repères sont ainsi déjà testés de bout en bout.
 - **Django** : on ferait la même chose avec `mock.patch` sur une fonction de service, ou en injectant une classe par les settings.
 
@@ -311,7 +312,7 @@ Le contrôle « ce créneau est-il libre ? » est fait en C# avant l'écriture (
 
   Autrement dit : pas deux RDV du même médecin dont les créneaux se chevauchent, parmi les RDV non annulés. La même existe pour le patient ([:120](../src/CliniRdv.Infrastructure/Persistance/Migrations/20261228234355_Lot4RendezVous.cs#L120)).
 - **GiST et `btree_gist`** : la contrainte s'appuie sur un index GiST, qui sait indexer des intervalles mais pas l'égalité d'un `uuid`. L'extension `btree_gist` lui apprend l'égalité sur les types ordinaires. Elle est déclarée dans le modèle ([CliniRdvDbContext.cs:35](../src/CliniRdv.Infrastructure/Persistance/CliniRdvDbContext.cs#L35)), donc créée par la migration.
-- **SQL à la main** : EF Core ne sait pas modéliser une contrainte d'exclusion. La migration générée a été complétée par `migrationBuilder.Sql(...)`, et son `Down` la supprime. Les noms sont des constantes ([Configurations.cs:181](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L181)).
+- **SQL à la main** : EF Core ne sait pas modéliser une contrainte d'exclusion. La migration générée a été complétée par `migrationBuilder.Sql(...)`, et son `Down` la supprime. Les noms sont des constantes ([Configurations.cs:184](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L184)).
 - **Violation** : PostgreSQL répond SQLSTATE `23P01` avec le nom de la contrainte. `ErreursPostgres` la reconnaît ([ErreursPostgres.cs:20](../src/CliniRdv.Infrastructure/Persistance/ErreursPostgres.cs#L20)), et le service recommence sur une transaction neuve ; le contrôle voit alors l'autre RDV et répond le 409 habituel.
 - **Preuves** : `La_contrainte_d_exclusion_refuse_un_chevauchement_ecrit_directement` ([RendezVousTests.cs:333](../tests/CliniRdv.Tests/Integration/RendezVousTests.cs#L333)) et `Deux_transactions_simultanees_sans_controle_ni_verrou_la_base_n_en_garde_qu_une` ([:352](../tests/CliniRdv.Tests/Integration/RendezVousTests.cs#L352)) : la seconde insertion **attend** que la première soit validée, puis échoue.
 - **Django** : c'est natif, dans `django.contrib.postgres` : `ExclusionConstraint(expressions=[("medecin", RangeOperators.EQUAL), (TsTzRange("debut", "fin", RangeBoundary()), RangeOperators.OVERLAPS)], condition=~Q(statut="Annule"))`, plus `BtreeGistExtension()` dans une migration.
@@ -349,7 +350,7 @@ Un RDV naît `Planifie`. Il en sort par `Honore`, `Absent` ou `Annule`, et n'y r
 
 ### 17.4 Remplacer une implémentation par l'injection de dépendances
 
-Aux lots 2 et 3, `ServiceMedecins` et `ServicePatients` demandaient une **interface** (`ISourceRendezVousMedecin`, `ISourceRendezVousPatient`), branchée sur des implémentations vides. Au lot 4, seule la ligne d'enregistrement change ([InjectionDependances.cs:62-63](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L62-L63)) :
+Aux lots 2 et 3, `ServiceMedecins` et `ServicePatients` demandaient une **interface** (`ISourceRendezVousMedecin`, `ISourceRendezVousPatient`), branchée sur des implémentations vides. Au lot 4, seule la ligne d'enregistrement change ([InjectionDependances.cs:66-67](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L66-L67)) :
 
 ```csharp
 services.AddScoped<ISourceRendezVousMedecin, SourceRendezVousMedecinEf>();
@@ -363,8 +364,87 @@ services.AddScoped<ISourceRendezVousPatient, SourceRendezVousPatientEf>();
 
 ### 17.5 La démo vivante : commande, ressource embarquée, horloge de test
 
-- **Commande** : `dotnet run --project src/CliniRdv.Api -- reinitialiser-demo [--forcer]`. `Program.cs` filtre les arguments par un *list pattern* C# : `args is ["reinitialiser-demo", .. var options]` ([Program.cs:35](../src/CliniRdv.Api/Program.cs#L35)), avant de démarrer le serveur. C'est une *management command* de Django (`manage.py reinitialiser_demo`). Au démarrage, le même recalage s'exécute si `Demo__Activer=true` ([Demarrage/Commandes.cs:51](../src/CliniRdv.Api/Demarrage/Commandes.cs#L51)) ; une erreur y est journalisée sans empêcher le démarrage.
+- **Commande** : `dotnet run --project src/CliniRdv.Api -- reinitialiser-demo [--forcer]`. `Program.cs` filtre les arguments par un *list pattern* C# : `args is ["reinitialiser-demo", .. var options]` ([Program.cs:37](../src/CliniRdv.Api/Program.cs#L37)), avant de démarrer le serveur. C'est une *management command* de Django (`manage.py reinitialiser_demo`). Au démarrage, le même recalage s'exécute si `Demo__Activer=true` ([Demarrage/Commandes.cs:51](../src/CliniRdv.Api/Demarrage/Commandes.cs#L51)) ; une erreur y est journalisée sans empêcher le démarrage.
 - **Ressource embarquée** : les 381 RDV du front sont exportés dans `Demo/rendez-vous-demo.json`, compilé **dans** la DLL (`EmbeddedResource`, [CliniRdv.Infrastructure.csproj:17](../src/CliniRdv.Infrastructure/CliniRdv.Infrastructure.csproj#L17)) et relu par `GetManifestResourceStream` ([ReinitialisationDemo.cs:191](../src/CliniRdv.Infrastructure/Demo/ReinitialisationDemo.cs#L191)). Aucun fichier à copier à côté de l'exécutable, dans l'image Docker comme ailleurs. Django : une *fixture* JSON, mais lue sur disque.
 - **Décalage par semaines entières** : une règle pure ([Regles/ReglesDemo.cs:29](../src/CliniRdv.Domaine/Regles/ReglesDemo.cs#L29)) calcule le décalage entre le lundi de la semaine courante et le lundi 7 décembre 2026 ; une autre remet les statuts en accord avec l'heure ([:33](../src/CliniRdv.Domaine/Regles/ReglesDemo.cs#L33)). Seuls les RDV aux identifiants de démo sont supprimés puis recréés ([ReinitialisationDemo.cs:114-115](../src/CliniRdv.Infrastructure/Demo/ReinitialisationDemo.cs#L114-L115)), et un RDV de démo est sauté si un RDV d'utilisateur tient son créneau ([:128](../src/CliniRdv.Infrastructure/Demo/ReinitialisationDemo.cs#L128)).
 - **Tester le temps qui passe** : `FakeTimeProvider.Advance(TimeSpan.FromDays(7))` ([ReinitialisationDemoTests.cs:108](../tests/CliniRdv.Tests/Integration/ReinitialisationDemoTests.cs#L108)) fait passer une semaine en une ligne. L'horloge de test n'avance que vers l'avant : tout le parcours (calée, idempotente, semaine suivante) tient donc dans un seul test. C'est `freezegun` en Python.
 - **Une base à part pour une fixture** : `FabriqueDemo` ([:156](../tests/CliniRdv.Tests/Integration/ReinitialisationDemoTests.cs#L156)) crée sa propre base PostgreSQL dans `InitializeAsync` (`IAsyncLifetime` sur une fixture de classe) et la supprime dans `DisposeAsync`. La démo y sème ses comptes et ses RDV sans gêner les autres classes, qui partagent la base commune.
+
+## 18. Lot 5 : statistiques et journal d'audit
+
+### 18.1 Agrégats LINQ traduits en SQL, `GROUP BY`
+
+Compter les RDV d'un mois ne demande pas de charger les RDV : on demande les totaux à PostgreSQL. EF Core traduit la requête LINQ en SQL, et seules quelques lignes de résultat reviennent.
+
+- **Deux compteurs en une requête** ([ServiceStatistiques.cs:28-31](../src/CliniRdv.Infrastructure/Statistiques/ServiceStatistiques.cs#L28-L31)) :
+
+  ```csharp
+  .GroupBy(r => r.Statut)
+  .Select(g => new { Statut = g.Key, Total = g.Count(), Commences = g.Count(r => r.Debut < maintenant) })
+  ```
+
+  devient, à peu de chose près :
+
+  ```sql
+  SELECT statut, count(*), count(*) FILTER (WHERE debut < @maintenant)
+  FROM rendez_vous WHERE debut >= @debut AND debut < @fin GROUP BY statut
+  ```
+
+  `g.Key` est la valeur du groupe, `g.Count()` le nombre de lignes, et `g.Count(condition)` devient un `FILTER`.
+- **Le `Select` qui suit le `GroupBy` est indispensable** : il réduit chaque groupe à des agrégats. Sans lui, EF rapporterait les lignes pour les grouper en mémoire.
+- **Grouper par une expression** : le jour ([:33-36](../src/CliniRdv.Infrastructure/Statistiques/ServiceStatistiques.cs#L33-L36)) par `DateOnly.FromDateTime(r.Debut.UtcDateTime)`, soit `CAST(debut AT TIME ZONE 'UTC' AS date)` ; l'heure ([:37-40](../src/CliniRdv.Infrastructure/Statistiques/ServiceStatistiques.cs#L37-L40)) par `r.Debut.UtcDateTime.Hour`, soit `date_part('hour', …)`.
+  - **Piège rencontré** : `r.Debut.UtcDateTime.Date` se traduit bien, mais échoue à la lecture du résultat (conversion impossible entre `DateTimeOffset` et `DateTime`). Une requête qui compile n'est donc pas une requête qui marche : il faut un test sur un vrai PostgreSQL.
+- **Ce que SQL ne renvoie pas** : un jour sans RDV n'a pas de ligne, donc pas de groupe. Les zéros sont ajoutés en C#, par des règles pures ([ReglesStatistiques.cs:88](../src/CliniRdv.Domaine/Regles/ReglesStatistiques.cs#L88), [:98](../src/CliniRdv.Domaine/Regles/ReglesStatistiques.cs#L98)).
+- **Django** : `Rdv.objects.filter(debut__gte=…, debut__lt=…).values("statut").annotate(total=Count("id"), commences=Count("id", filter=Q(debut__lt=maintenant)))`. `values()` avant `annotate()` joue le rôle du `GroupBy`. Pour le jour : `annotate(jour=TruncDate("debut"))`, et pour l'heure : `ExtractHour("debut")`.
+
+### 18.2 Projections
+
+- `Select(m => new { m.Id, m.Nom, … })` ne lit que les colonnes citées ([ServiceStatistiques.cs:51-53](../src/CliniRdv.Infrastructure/Statistiques/ServiceStatistiques.cs#L51-L53)) : ni les horaires en `jsonb`, ni la version. Le résultat est un **type anonyme**, une petite classe sans nom créée par le compilateur. EF ne le suit pas : il n'y a rien à modifier.
+- Le journal, lui, renvoie des entités complètes, car l'écran en montre tous les champs. `AsNoTracking()` ([ServiceAudit.cs:25](../src/CliniRdv.Infrastructure/Audit/ServiceAudit.cs#L25)) évite alors le coût du suivi des modifications, inutile en lecture seule.
+- **Django** : `values("id", "nom")` (dictionnaires) ou `only("id", "nom")` (objets partiels).
+
+### 18.3 Un seul instantané pour plusieurs requêtes
+
+- La page des statistiques fait plusieurs requêtes. En *Read Committed* (§ 17.2), un RDV pris entre deux d'entre elles donnerait une somme par jour différente du total.
+- La transaction est donc ouverte en **Repeatable Read** ([ServiceStatistiques.cs:25](../src/CliniRdv.Infrastructure/Statistiques/ServiceStatistiques.cs#L25)) : toutes les requêtes voient la base telle qu'elle était à la première. Comme on ne fait que lire, aucune erreur `40001` n'est possible, et personne n'est bloqué.
+- **Django** : pas d'argument dans `transaction.atomic()` ; on exécute `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ` au début du bloc, ou on règle `isolation_level` pour toute la connexion.
+
+### 18.4 Paginer : numéro de page (OFFSET) ou curseur
+
+| | `OFFSET … LIMIT …` | Curseur |
+|---|---|---|
+| Requête | saute les N premières lignes | `WHERE (date, numero) < (@date, @numero)` |
+| Aller à la page 7 | oui | non, seulement suivante (ou précédente) |
+| Page lointaine | lente : les lignes sautées sont lues | aussi rapide que la première |
+| Une entrée arrive pendant la lecture | tout se décale, une ligne peut réapparaître | rien ne bouge |
+
+- **Choix du journal** : OFFSET ([ServiceAudit.cs:34-38](../src/CliniRdv.Infrastructure/Audit/ServiceAudit.cs#L34-L38)), parce que l'écran du front l'impose : `?page=N` est dans l'adresse, il affiche « 21 – 40 sur N » et a donc besoin du total.
+- **Un ordre total est obligatoire dans les deux cas** : `date`, puis `numero`, unique. Avec la date seule, deux entrées de la même seconde pourraient changer de place d'une page à l'autre ([:36](../src/CliniRdv.Infrastructure/Audit/ServiceAudit.cs#L36)). Test : `Tri_date_puis_numero_pages_sans_recouvrement_et_page_vide_au_dela` ([AuditTests.cs:101](../tests/CliniRdv.Tests/Integration/AuditTests.cs#L101)).
+- **Passer au curseur plus tard** : l'ordre et l'index conviennent déjà. En LINQ, la comparaison de couples s'écrit `EF.Functions.LessThan(ValueTuple.Create(e.Date, e.Numero), ValueTuple.Create(date, numero))` avec Npgsql. Ce qu'il faudrait changer : [finitions.md](finitions.md).
+- **Django** : `Paginator` fait de l'OFFSET ; Django REST Framework propose `PageNumberPagination` et `CursorPagination(ordering=("-date", "-numero"))`.
+
+### 18.5 `EXPLAIN` : mesurer avant d'ajouter un index
+
+`EXPLAIN (ANALYZE, BUFFERS) SELECT …` exécute la requête et montre le plan choisi : *Seq Scan* (toute la table), *Index Scan* (l'index, puis la table), *Index Only Scan* (l'index suffit), *Sort* (tri en mémoire). Sur une petite table, le plan ne dit rien : les mesures ont été faites sur une base jetable de 300 000 entrées de journal et 200 000 RDV.
+
+| Requête du journal | Avant | Après |
+|---|---|---|
+| Première page, sans filtre | 0,033 ms, avec tri | 0,030 ms, sans tri |
+| Un auteur sur 7 jours, première page | 0,083 ms | 0,023 ms |
+| Un auteur sur 366 jours, comptage | 19,3 ms | 2,8 ms |
+| Page 9 999, sans filtre | 55 ms | 31 ms |
+
+- **Index composés** : `(date, numero)` et `(utilisateur_id, date, numero)`, décroissants, remplacent les index simples ([Configurations.cs:162-163](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L162-L163), migration `Lot5JournalAudit`). L'égalité (`utilisateur_id`) vient d'abord, la plage et le tri ensuite : c'est l'ordre des colonnes qui rend l'index utile.
+- **Index refusés** :
+  - sur `type` : il ferait passer un comptage sans période de 17 ms à 0,4 ms, mais l'écran envoie toujours une période (0,5 ms déjà). Or chaque index ralentit chaque écriture du journal ;
+  - sur les RDV et les patients : `ix_rendez_vous_debut` sert déjà (2,3 ms pour un mois sur 200 000 RDV), et `ix_patients_cree_le` peut servir.
+- **Ne pas appliquer de fonction à la colonne filtrée** : `WHERE debut >= @du AND debut < @lendemain` utilise l'index ; `WHERE CAST(debut AS date) = @jour` ne le peut pas. D'où les bornes semi-ouvertes de `RdvEntre` ([ServiceStatistiques.cs:84](../src/CliniRdv.Infrastructure/Statistiques/ServiceStatistiques.cs#L84)).
+- **Limite** : la page 9 999 lit quand même 199 980 lignes pour les sauter. C'est le coût de l'OFFSET, pas un défaut d'index.
+- **Django** : `print(qs.explain(analyze=True, buffers=True))` ; en .NET, on affiche le SQL avec `query.ToQueryString()`, puis on lance `EXPLAIN` dans `psql`. Les index se déclarent par `models.Index(fields=["utilisateur", "-date", "-numero"])`.
+
+### 18.6 Une horloge de départ réglable dans les tests
+
+- Pour comparer l'API aux chiffres du front, il faut se placer au même instant, le lundi 7 décembre 2026 à 09h20. `FabriqueApi.Depart` est une propriété `virtual` ([FabriqueApi.cs:25](../tests/CliniRdv.Tests/Integration/FabriqueApi.cs#L25)) : `FabriqueDemoSemaine50` la redéfinit par `override` ([StatistiquesTests.cs:242](../tests/CliniRdv.Tests/Integration/StatistiquesTests.cs#L242)).
+- L'horloge est créée au premier accès (`_horloge ??= …`, [FabriqueApi.cs:21](../tests/CliniRdv.Tests/Integration/FabriqueApi.cs#L21)), et non dans le constructeur : appeler un membre virtuel depuis un constructeur s'exécuterait avant celui de la classe dérivée.
+- Le test vérifie les chiffres du front, avance d'une semaine, recale la démo, puis retrouve les mêmes chiffres ([StatistiquesTests.cs:217](../tests/CliniRdv.Tests/Integration/StatistiquesTests.cs#L217)).
+- **Django** : `freeze_time("2026-12-07 09:20")`, puis `frozen.tick(timedelta(days=7))`.

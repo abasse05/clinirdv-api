@@ -153,7 +153,7 @@ public sealed class ReinitialisationDemoRefuseeTests(FabriqueApi api) : IClassFi
 /// L'API avec <c>Demo__Activer=true</c>, sur sa propre base (créée et supprimée avec la fabrique) : au démarrage, seed de
 /// démonstration et recalage des RDV de démo, comme en environnement Demo.
 /// </summary>
-public sealed class FabriqueDemo : FabriqueApi, IAsyncLifetime
+public class FabriqueDemo : FabriqueApi, IAsyncLifetime
 {
     private readonly BaseDeDonneesTests _base;
 
@@ -173,5 +173,6 @@ public sealed class FabriqueDemo : FabriqueApi, IAsyncLifetime
     {
         await base.DisposeAsync();
         await _base.DisposeAsync();
+        GC.SuppressFinalize(this);
     }
 }

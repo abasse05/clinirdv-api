@@ -156,8 +156,11 @@ internal sealed class ConfigurationEntreeAudit : IEntityTypeConfiguration<Entree
         b.HasKey(e => e.Id);
         b.Property(e => e.Numero).UseIdentityAlwaysColumn();
         b.HasIndex(e => e.Numero).IsUnique();
-        b.HasIndex(e => e.Date).IsDescending();
-        b.HasIndex(e => e.UtilisateurId);
+        // Lecture (ServiceAudit) : ORDER BY date DESC, numero DESC, avec ou sans auteur. L'index donne les lignes déjà dans
+        // l'ordre : la page se lit sans tri, et le comptage d'un auteur sur une période, sans toucher la table. Pas d'index
+        // sur le type : l'écran filtre toujours une période, que le premier index couvre (mesures : docs/apprendre.md § 18.5).
+        b.HasIndex(e => new { e.Date, e.Numero }).IsDescending();
+        b.HasIndex(e => new { e.UtilisateurId, e.Date, e.Numero }).IsDescending(false, true, true);
         b.Property(e => e.UtilisateurNom).HasMaxLength(Email.LongueurMax);
         b.Property(e => e.Action).HasMaxLength(200);
         b.Property(e => e.EntiteId).HasMaxLength(64);

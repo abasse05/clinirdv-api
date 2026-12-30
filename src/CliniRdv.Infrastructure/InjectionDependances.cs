@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using CliniRdv.Infrastructure.Audit;
 using CliniRdv.Infrastructure.Auth;
 using CliniRdv.Infrastructure.Comptes;
 using CliniRdv.Infrastructure.Demo;
@@ -8,6 +9,7 @@ using CliniRdv.Infrastructure.Patients;
 using CliniRdv.Infrastructure.Persistance;
 using CliniRdv.Infrastructure.RendezVous;
 using CliniRdv.Infrastructure.Securite;
+using CliniRdv.Infrastructure.Statistiques;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -54,6 +56,8 @@ public static class InjectionDependances
         services.AddScoped<ServiceComptes>();
         services.AddScoped<ServicePatients>();
         services.AddScoped<ServiceRendezVous>();
+        services.AddScoped<ServiceStatistiques>();
+        services.AddScoped<ServiceAudit>();
         services.AddScoped<SeedDemo>();
         services.AddScoped<ReinitialisationDemo>();
         // Points d'extension des lots 2 et 3, branchés au lot Rendez-vous : les services des médecins et des patients

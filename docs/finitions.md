@@ -59,6 +59,10 @@ Fonctions prévues par le cahier des charges (`../../NextJS/clinirdv-web/docs/ap
   - une commande distincte (par exemple `vitrine-demo`), refusée hors environnement `Demo`, qui remet les comptes, fiches et dossiers de démo dans leur état d’origine (mots de passe compris, sessions révoquées) ;
   - supprimer les RDV, dossiers, fiches et comptes créés par les visiteurs (tout ce qui n’a pas un identifiant de démo). Ce serait la seule exception à « comptes jamais supprimés », réservée à ce mode, et à écrire noir sur blanc ;
   - trancher pour le journal d’audit : le garder en ajout seul (il grossit, et ses entrées pointent des éléments disparus), ou le vider entièrement en mode vitrine. Dans ce cas, la règle « aucun code qui supprime une `EntreeAudit` » de CLAUDE.md doit recevoir une exception explicite ;
+  - recaler aussi, par rapport au jour courant, deux dates que `reinitialiser-demo` laisse en décembre 2026 :
+    - la **date de création des patients de démo** (`cree_le`) : sinon « Nouveaux patients » vaut 0 dès janvier 2027 dans les statistiques, et `nouveauxCeMois` aussi dans la liste des patients ;
+    - la **date de retour du Dr Ehui** (`date_retour`, 14 décembre 2026) : sinon la vue d’ensemble affiche « En congé jusqu’au lundi 14 décembre » alors que cette date est passée ;
+  - **décider du journal de démo au démarrage** : il est vide aujourd’hui (seules les connexions et les actions réelles s’y inscrivent). Soit il le reste, soit la réinitialisation le remplit avec les actions qu’elle rejoue (créations, annulations…), datées de façon cohérente avec les RDV recalés. À trancher avec le point précédent sur le journal ;
   - planification nocturne (cron sur le VPS, *Cron Job* sur Render), dans une seule transaction ;
   - tests : un visiteur change le mot de passe d’un compte de démo, crée un patient et un RDV ; après la commande, tout est revenu à l’état d’origine.
 
@@ -74,3 +78,19 @@ Fonctions prévues par le cahier des charges (`../../NextJS/clinirdv-web/docs/ap
   - une table des envois (RDV, type, instant, statut, erreur), pour ne jamais envoyer deux fois ; écrite hors de la ligne versionnée du RDV ;
   - aucun contenu médical dans le SMS (date, heure, clinique, sans le motif) ; aucun numéro dans les logs ;
   - tests avec un faux fournisseur injecté.
+
+## Pagination du journal d’audit par curseur
+
+**À livrer avec un changement d’écran côté front, si le journal devient très gros.**
+
+- **Aujourd’hui** (lot 5) : `GET /audit?page=&taille=`, en OFFSET. L’écran l’impose : `?page=N` est dans l’adresse, il affiche « 21 – 40 sur N » (donc `total`) et permet de revenir en arrière.
+- **Pourquoi elle peut attendre** : sur 300 000 entrées, la première page prend 0,03 ms et la page 9 999, 31 ms. Le comptage total (22 ms) coûte plus que la page.
+- **Ce qui existe déjà** : l’ordre est total (`date`, puis `numero`), et les deux index du lot 5 le suivent.
+- **À faire** :
+  - API : un paramètre `apres` opaque (date et numéro de la dernière entrée lue), `WHERE (date, numero) < (…)`, et une réponse avec `suivant` au lieu de `total` ;
+  - front : des boutons « Plus anciennes » et « Plus récentes » au lieu des numéros de page, sans total, ou avec un total calculé à part ;
+  - tests : une entrée ajoutée entre deux lectures ne décale rien.
+
+## Côté front : corrections du cahier des charges
+
+- **`docs/api/regles-statistiques.md` § 4** annonce **154** RDV en décembre ; les données de démo en donnent **158**, comme le vérifie `scripts/verif/tests-stats.sh`. Corriger le cahier des charges : le total du mois, les chiffres qui en découlent (répartition par statut, taux d’annulation, RDV par semaine), et la phrase « décembre compte 154 RDV contre 222 en novembre ».

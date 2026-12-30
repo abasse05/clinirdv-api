@@ -190,7 +190,7 @@ Titres et phrases : ceux de `lib/server/medecins.ts`, `lib/server/comptes.ts` et
 - **Rattacher une fiche** (`PATCH /comptes/{id}`) change la version du *compte*, pas celle de la fiche : la liaison est portée par le compte. La démo change les deux.
 - **Médecin qui demande une fiche inconnue** : 403, et non 404, car le périmètre passe avant l’existence (ordre 403 → 404 du cahier des charges). La démo répond 404.
 - **`utilisateurId`** est présent pour tous les rôles, y compris la Secrétaire (le cahier des charges permet de l’omettre).
-- **RDV à reprogrammer** : tant que le lot Rendez-vous n’est pas livré, `GET /medecins/{id}/a-reprogrammer` renvoie `[]` et `PATCH /medecins/{id}` ne répond jamais 409 `rdv-a-reprogrammer`. Le 409, `rdvConfirmes` et le journal « · N RDV à reprogrammer (confirmé) » sont prêts. Le branchement passe par `ISourceRendezVousMedecin` (Infrastructure).
+- **RDV à reprogrammer** : levé au lot 4. `GET /medecins/{id}/a-reprogrammer` et le 409 `rdv-a-reprogrammer` lisent les vrais RDV.
 - **Déblocage d’un compte par l’Admin** (`regles-auth.md` § 3) : non livré, faute de route et d’écran côté front. Voir `docs/finitions.md`.
 
 ### Points à brancher
@@ -340,3 +340,155 @@ Les lectures et les refus (400, 403, 409, 422) ne sont pas journalisés, sauf le
 - [ ] `relais-api.ts` : préfixer `Location` de `/api` (déjà listé au lot 2).
 - [ ] Facultatif : une route BFF `GET /api/medecins/[id]/creneaux` qui relaie `GET /medecins/{id}/creneaux?date=`.
 - [ ] Mode démo : avec `Demo__Activer=true`, les 381 RDV existent aussi côté API, calés sur la semaine courante.
+
+## Lot 5 : statistiques et journal d’audit
+
+Trois routes en lecture, **Admin uniquement**, relayées telles quelles par `relayerVersApi` (`app/api/statistiques/activite`, `app/api/audit`, `app/api/audit/[id]`). L’API refait tous les contrôles du BFF, avec les mêmes messages.
+
+La Secrétaire et le Médecin n’ont pas de route de statistiques : leurs tableaux de bord lisent `GET /rendez-vous?du=&au=` et `GET /medecins`, déjà limités à leur périmètre.
+
+### Formes JSON
+
+`StatistiquesActivite` :
+
+```json
+{
+  "du": "2026-12-28",
+  "au": "2027-01-02",
+  "total": 69,
+  "parStatut": { "Planifie": 23, "Honore": 31, "Annule": 9, "Absent": 6 },
+  "aRenseigner": 0,
+  "periodePrecedente": { "du": "2026-12-21", "au": "2026-12-26", "total": 61 },
+  "parJour": [{ "jour": "2026-12-28", "total": 19 }],
+  "parHeure": null,
+  "parMedecin": [{ "medecin": { "id": "0193f7a0-0000-7000-8000-000000000001", "nom": "N’Guessan", "prenoms": "Paul", "specialite": "Médecine générale" }, "total": 26, "annules": 3 }],
+  "medecins": { "actifs": 5, "total": 6, "inactifs": [{ "medecin": { "id": "…", "nom": "Ehui", "prenoms": "Clarisse", "specialite": "Médecine générale" }, "motif": "En congé jusqu’au lundi 14 décembre" }] },
+  "nouveauxPatients": 0
+}
+```
+
+- `parStatut` : les quatre clés, toujours. `parJour` : tous les jours sauf le dimanche, zéros compris.
+- `parHeure` : `null` au-delà d’un jour ; sinon `[{ "heure": "08:00", "total": 3 }, …]`, de 08h à 16h, élargi si un RDV commence en dehors.
+
+`PageResult<AuditEntry>` (liste) ; `GET /audit/{id}` renvoie un seul élément, de la même forme :
+
+```json
+{
+  "items": [{
+    "id": "01a2c9f1-…",
+    "reference": "AUD-20261230-0037",
+    "date": "2026-12-30T17:30:50Z",
+    "utilisateur": { "id": "01a2995e-…", "nomComplet": "Kouadio Serge", "role": "Admin" },
+    "type": "Connexion",
+    "action": "Connexion",
+    "entite": { "type": "Session", "id": "01a2c9f1-…", "libelle": "Session ouverte" },
+    "poste": null,
+    "adresseIp": "10.0.0.31"
+  }],
+  "total": 1, "page": 1, "taillePage": 20
+}
+```
+
+- `changements` et `champsInchanges` sont **absents** quand il n’y en a pas (et non vides), comme dans `lib/types.ts`.
+- `utilisateur.id` et `role` valent `null` pour une tentative de connexion d’une adresse inconnue.
+
+### Routes
+
+| Route | Réponses |
+|---|---|
+| `GET /statistiques/activite?periode=jour\|semaine\|mois&date=` ou `?du=&au=` | 200 · 401 → 403 → 400 (formes mêlées, `periode`, `date`, plage inversée ou de plus de 31 jours). |
+| `GET /audit?page=&taille=&utilisateur=&type=&du=&au=` | 200, du plus récent au plus ancien · 401 → 403 → 400 (page et taille, utilisateur, type, période, dans cet ordre). `taille` : 20 par défaut, 50 au plus ; période de 366 jours au plus. Une page au-delà de la dernière : 200, `items: []`, `total` exact. |
+| `GET /audit/{id}` | 200 · 401 → 403 → 400 id → 404. |
+| `POST`, `PUT`, `PATCH`, `DELETE` sur `/audit` | 405 : le journal est en ajout seul. |
+
+Les lectures du journal et des statistiques ne sont pas journalisées.
+
+### Écarts avec le magasin de démo du front
+
+Constatés en lançant les six scripts `scripts/verif/`, sans les modifier, contre l’API (horloge calée au 7 décembre 2026, 09h20) : 322 contrôles réussis, 22 en échec, pour cinq raisons.
+
+| Raison | Contrôles | Que faire |
+|---|---|---|
+| Statuts de démo remis en accord avec l’heure (lot 4) : deux RDV de 09h00, encore en cours à 09h20, sont `Planifie` et non `Absent`. Semaine : 57 planifiés, 0 absent, `aRenseigner` 2, au lieu de 55, 2 et 0. | 4 (stats) | Rien : les totaux sont identiques. |
+| Identifiant qui n’est pas un GUID (`a-999`, `p-999`) : 400 au lieu de 404. Un GUID inconnu donne bien 404. | 7 (patients, rdv, admin, audit) | Adapter les scripts. |
+| Instants à la seconde, sans `.000`. | 3 (rdv) | Adapter les scripts. |
+| Redirections de pages (`proxy.ts`), servies par le front. | 4 (admin) | À rejouer sur le front branché. |
+| Connexions réussies inscrites au journal (`regles-auth.md` § 9), ce que la démo ne fait pas : la ligne la plus récente est « Connexion ». | 4 (admin, compte) | Voir le point ci-dessous. |
+
+Autres écarts :
+
+- **Filtre `utilisateur`** : un GUID. Un ancien lien `?utilisateur=u-ya` donne 400 ; un GUID inconnu donne une liste vide.
+- **Journal vide au premier démarrage** : les 26 entrées d’historique de la démo ne sont pas semées. Les `reference` suivent le numéro de l’API.
+- **`poste`** vaut toujours `null` : l’API ne connaît que l’adresse IP.
+- **« Nouveaux patients »** vaut 0 hors de décembre 2026, et le Dr Ehui reste « En congé jusqu’au lundi 14 décembre » : ces dates de démo ne sont pas recalées (`docs/finitions.md`, « mode vitrine »).
+- **Décembre 2026 compte 158 RDV**, comme `tests-stats.sh` ; le cahier des charges écrit 154 (`docs/finitions.md`).
+
+### Points à brancher
+
+- [ ] Aucun changement de forme : les trois routes BFF relaient déjà en mode réel.
+- [ ] **Écran du journal : vérifier l’affichage des connexions réussies**, que l’API inscrit à chaque connexion. À la lecture du code du front, `type: "Connexion"` est connu (`TYPES_AUDIT`, et `TYPE_AUDIT_META` : libellé « Connexion », icône `login`). Reste à contrôler à l’écran :
+  - la ligne affiche « Connexion », « Session ouverte » (la démo écrit « Poste Accueil 1 ») et l’auteur avec son rôle ;
+  - le détail n’affiche ni tableau avant / après ni lien (`lienEntiteAudit` renvoie `null` pour une `Session`, même avec un `entite.id`), et « Poste » montre l’adresse IP seule ;
+  - le filtre « Connexion » les retrouve ;
+  - les entrées « Connexion bloquée » et « Session révoquée » portent le type `ConnexionRefusee`, donc la pastille « Échec » ;
+  - elles sont nombreuses : décider si l’écran doit les masquer par défaut.
+
+## Récapitulatif : passer de la démo à l’API
+
+Tout ce que le BFF doit changer, dans l’ordre conseillé. Les détails sont dans les sections de chaque lot.
+
+### 1. Configuration
+
+- [ ] `API_URL` : adresse de l’API, lue côté serveur uniquement.
+- [ ] Clé du BFF (par exemple `API_CLE_BFF`), égale à `Bff__Cle`. L’ajouter à `.env.example`, sans valeur.
+- [ ] `AUTH_MODE` : autre chose que `demo`. `DEMO_MAINTENANT` est alors ignorée et `horlogeFigee()` renvoie `null` : le front passe à l’heure réelle, comme l’API.
+- [ ] `SESSION_SECRET` : gardé. Il ne sert aujourd’hui qu’à **signer** le cookie ; il faut maintenant le **chiffrer** (point 3).
+
+### 2. `lib/server/relais-api.ts`
+
+`relayerVersApi` répond 501 aujourd’hui. À écrire, une seule fois pour toutes les routes :
+
+- [ ] URL = `API_URL` + chemin construit par le route handler, jamais recopié de l’URL entrante ; `redirect: "error"`, `cache: "no-store"` et un délai maximal.
+- [ ] En-têtes envoyés : `X-Cle-Bff`, `X-Ip-Client`, `Authorization: Bearer`, `Accept`, `Content-Type`, `If-Match`. Jamais le `Cookie` ni l’`Authorization` du navigateur.
+- [ ] `X-Ip-Client` : l’IP donnée par le proxy de confiance (`X-Forwarded-For`). Sans elle, tous les utilisateurs partagent l’IP du BFF, donc la limite de 30 connexions par 5 minutes.
+- [ ] Méthode, corps et paramètres d’URL utiles relayés ; `POST` et `DELETE` sans corps acceptés (arrivée, restauration, réinitialisation).
+- [ ] Réponse : statut et corps tels quels, y compris un 204 sans corps. En-têtes recopiés : `Content-Type`, `ETag`, `Retry-After` et `Location`, ce dernier **préfixé de `/api`**.
+- [ ] API injoignable ou délai dépassé : 502 ou 503 en ProblemDetails, sans détail technique.
+- [ ] 401 de l’API : un seul rafraîchissement, puis la requête rejouée une fois ; sinon cookie supprimé et 401. **Ne pas le faire si `title` vaut « Client non autorisé »** : c’est la clé du BFF qui est fausse, pas la session.
+- [ ] Ne jamais journaliser les corps : ils portent des données patient, des jetons ou un mot de passe temporaire.
+
+### 3. `lib/server/session.ts` et le cookie
+
+- [ ] Cookie httpOnly **chiffré** (et non seulement signé), avec les jetons, leurs échéances, `utilisateur` et `doitChangerMotDePasse`. Vérifier qu’il tient dans les 4 Ko d’un cookie.
+- [ ] `ouvrirSession` renvoie `null` hors démo : elle doit appeler `POST /auth/connexion`, et pouvoir rendre un 400, un 401 ou un 429 avec `Retry-After`, et pas seulement `null`.
+- [ ] `lireEtatSession` se fie au seul cookie hors démo : c’est l’API qui fait foi à chaque appel. Une révocation est donc vue au premier appel de données, et l’état du compte est relu à chaque rafraîchissement.
+- [ ] Un Server Component ne peut pas écrire de cookie : le rafraîchissement se fait dans `proxy.ts` ou dans un route handler, jamais dans une page.
+- [ ] Rafraîchissements **sérialisés** par session : le jeton est à usage unique, et le second appel parallèle reçoit 401. Avec plusieurs instances du BFF, un verrou en mémoire ne suffit pas.
+- [ ] Durées : 15 min pour l’accès, 30 min d’inactivité, 8 h au plus. La démo ne connaît que les 8 h : l’expiration après 30 min est nouvelle pour l’utilisateur.
+- [ ] `gen` (génération) disparaît du cookie : elle est dans le jeton d’accès, et l’API la contrôle.
+
+### 4. Routes `/api/auth/*`
+
+- [ ] **Connexion** : relayer 400, 401 et 429 (avec `Retry-After`) ; sur 200, poser le cookie et répondre `{ id, nomComplet, role, doitChangerMotDePasse }`, **sans les jetons**.
+- [ ] **Déconnexion** : envoyer `{ jetonRafraichissement }`, ignorer la réponse, supprimer le cookie, répondre 204.
+- [ ] **Mot de passe** : l’API répond **200 avec de nouveaux jetons** ; réécrire le cookie, puis répondre **204**. Relayer le corps du 200 enverrait les jetons au navigateur.
+- [ ] **Session** : lue dans le cookie, sans appel à l’API. **Compte** : `GET /auth/compte`, simple relais.
+
+### 5. Données et liens
+
+- [ ] Identifiants en GUID partout : les liens et favoris de la démo (`?patient=p-412`, `?utilisateur=u-ya`) ne marchent plus.
+- [ ] Versions (`ETag`) opaques, instants à la seconde : déjà acceptés par le front.
+- [ ] Facultatif : une route BFF `GET /api/medecins/[id]/creneaux`.
+- [ ] Écran du journal : vérifier les connexions réussies (lot 5).
+
+### 6. Contrôles gardés par le BFF
+
+- [ ] Origine (`Origin`), cookie, CSP et en-têtes destinés au navigateur : l’API ne les connaît pas.
+- [ ] `protegerRoute` et les contrôles de forme restent utiles (réponse plus rapide), mais ne protègent plus seuls : l’API refait tout.
+
+### 7. Vérification
+
+- [ ] Lancer l’API avec `Demo__Activer=true` sur une base jetable, puis les scripts `scripts/verif/` contre le front branché.
+- [ ] Adapter les scripts : GUID au lieu de `p-412`, dates de la semaine courante au lieu du 7 décembre, instants sans `.000`, connexions dans le journal.
+- [ ] Essayer à la main : expiration après 30 min, deux onglets qui rafraîchissent ensemble, compte désactivé pendant une session, mot de passe temporaire, API arrêtée.
+- [ ] Une fois l’API branchée, garder ou retirer le magasin de démo (`lib/server/demo/`) : décision du front.

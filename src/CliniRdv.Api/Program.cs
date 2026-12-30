@@ -1,3 +1,4 @@
+using CliniRdv.Api.Audit;
 using CliniRdv.Api.Auth;
 using CliniRdv.Api.Comptes;
 using CliniRdv.Api.Demarrage;
@@ -6,6 +7,7 @@ using CliniRdv.Api.Medecins;
 using CliniRdv.Api.Patients;
 using CliniRdv.Api.RendezVous;
 using CliniRdv.Api.Sante;
+using CliniRdv.Api.Statistiques;
 using CliniRdv.Infrastructure;
 
 // Commande « sante » : avant même de construire l'hôte (healthcheck Docker, léger).
@@ -53,6 +55,8 @@ app.MapperMedecins();
 app.MapperComptes();
 app.MapperPatients();
 app.MapperRendezVous();
+app.MapperStatistiques();
+app.MapperAudit();
 
 await app.RunAsync();
 return 0;

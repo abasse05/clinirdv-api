@@ -17,8 +17,12 @@ public class FabriqueApi(BaseDeDonneesTests bd) : WebApplicationFactory<Program>
 {
     public const string CleBff = "cle-bff-des-tests-0123456789abcdef0123456789";
 
-    /// <summary>Part de l'heure réelle ; avancer avec <c>Horloge.Advance(...)</c>.</summary>
-    public FakeTimeProvider Horloge { get; } = new(DateTimeOffset.UtcNow);
+    /// <summary>Part de <see cref="Depart"/> ; avancer avec <c>Horloge.Advance(...)</c> (jamais en arrière).</summary>
+    public FakeTimeProvider Horloge => _horloge ??= new FakeTimeProvider(Depart);
+    private FakeTimeProvider? _horloge;
+
+    /// <summary>Premier « maintenant » de l'API : l'heure réelle, sauf pour une fabrique calée sur une date connue.</summary>
+    protected virtual DateTimeOffset Depart => DateTimeOffset.UtcNow;
 
     /// <summary>Limite de la connexion par IP : haute par défaut, pour ne pas gêner les autres tests.</summary>
     protected virtual int LimiteIp => 10_000;
