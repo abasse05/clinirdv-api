@@ -13,6 +13,10 @@
     <ProjectReference Include="..\CliniRdv.Domaine\CliniRdv.Domaine.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- RDV du magasin de démo du front (lib/demo.ts, RDV_DEMO), exportés une fois : voir Demo/ReinitialisationDemo.cs. -->
+    <EmbeddedResource Include="Demo\rendez-vous-demo.json" LogicalName="CliniRdv.Demo.rendez-vous-demo.json" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="CliniRdv.Tests" />
   </ItemGroup>
 </Project>

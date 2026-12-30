@@ -22,6 +22,7 @@ namespace CliniRdv.Infrastructure.Persistance.Migrations
                 .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
+            NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "btree_gist");
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "pg_trgm");
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
@@ -377,6 +378,145 @@ namespace CliniRdv.Infrastructure.Persistance.Migrations
                     b.ToTable("patients", (string)null);
                 });
 
+            modelBuilder.Entity("CliniRdv.Domaine.RendezVous.ChangementStatutRdv", b =>
+                {
+                    b.Property<Guid>("RendezVousId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("rendez_vous_id");
+
+                    b.Property<Guid>("AuteurId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("auteur_id");
+
+                    b.Property<string>("CommentaireAnnulationAvant")
+                        .HasMaxLength(250)
+                        .HasColumnType("character varying(250)")
+                        .HasColumnName("commentaire_annulation_avant");
+
+                    b.Property<DateTimeOffset>("FaitLe")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("fait_le");
+
+                    b.Property<string>("MotifAnnulationAvant")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("motif_annulation_avant");
+
+                    b.Property<string>("StatutAvant")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("statut_avant");
+
+                    b.Property<long>("VersionApres")
+                        .HasColumnType("bigint")
+                        .HasColumnName("version_apres");
+
+                    b.HasKey("RendezVousId")
+                        .HasName("pk_changements_statut_rdv");
+
+                    b.HasIndex("AuteurId")
+                        .HasDatabaseName("ix_changements_statut_rdv_auteur_id");
+
+                    b.ToTable("changements_statut_rdv", (string)null);
+                });
+
+            modelBuilder.Entity("CliniRdv.Domaine.RendezVous.Rdv", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset?>("ArriveLe")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("arrive_le");
+
+                    b.Property<string>("CommentaireAnnulation")
+                        .HasMaxLength(250)
+                        .HasColumnType("character varying(250)")
+                        .HasColumnName("commentaire_annulation");
+
+                    b.Property<DateTimeOffset>("CreeLe")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cree_le");
+
+                    b.Property<string>("CreePar")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("cree_par");
+
+                    b.Property<DateTimeOffset>("Debut")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("debut");
+
+                    b.Property<DateTimeOffset>("Fin")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("fin");
+
+                    b.Property<Guid>("MedecinId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("medecin_id");
+
+                    b.Property<string>("Motif")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("motif");
+
+                    b.Property<string>("MotifAnnulation")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("motif_annulation");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<string>("Precisions")
+                        .HasMaxLength(250)
+                        .HasColumnType("character varying(250)")
+                        .HasColumnName("precisions");
+
+                    b.Property<bool?>("PrevenirPatient")
+                        .HasColumnType("boolean")
+                        .HasColumnName("prevenir_patient");
+
+                    b.Property<bool>("RappelSms")
+                        .HasColumnType("boolean")
+                        .HasColumnName("rappel_sms");
+
+                    b.Property<string>("Statut")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("statut");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("pk_rendez_vous");
+
+                    b.HasIndex("Debut")
+                        .HasDatabaseName("ix_rendez_vous_debut");
+
+                    b.HasIndex("MedecinId", "Debut")
+                        .HasDatabaseName("ix_rendez_vous_medecin_id_debut");
+
+                    b.HasIndex("PatientId", "Debut")
+                        .HasDatabaseName("ix_rendez_vous_patient_id_debut");
+
+                    b.ToTable("rendez_vous", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_rendez_vous_fin_apres_debut", "fin > debut");
+                        });
+                });
+
             modelBuilder.Entity("CliniRdv.Domaine.Sessions.JetonRafraichissement", b =>
                 {
                     b.Property<Guid>("Id")
@@ -598,6 +738,40 @@ namespace CliniRdv.Infrastructure.Persistance.Migrations
 
                     b.Navigation("Connexion")
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("CliniRdv.Domaine.RendezVous.ChangementStatutRdv", b =>
+                {
+                    b.HasOne("CliniRdv.Domaine.Comptes.Utilisateur", null)
+                        .WithMany()
+                        .HasForeignKey("AuteurId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_changements_statut_rdv_utilisateurs_auteur_id");
+
+                    b.HasOne("CliniRdv.Domaine.RendezVous.Rdv", null)
+                        .WithOne()
+                        .HasForeignKey("CliniRdv.Domaine.RendezVous.ChangementStatutRdv", "RendezVousId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_changements_statut_rdv_rendez_vous_rendez_vous_id");
+                });
+
+            modelBuilder.Entity("CliniRdv.Domaine.RendezVous.Rdv", b =>
+                {
+                    b.HasOne("CliniRdv.Domaine.Medecins.Medecin", null)
+                        .WithMany()
+                        .HasForeignKey("MedecinId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_rendez_vous_medecins_medecin_id");
+
+                    b.HasOne("CliniRdv.Domaine.Patients.Patient", null)
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_rendez_vous_patients_patient_id");
                 });
 
             modelBuilder.Entity("CliniRdv.Domaine.Sessions.JetonRafraichissement", b =>

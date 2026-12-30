@@ -6,7 +6,8 @@ Notions introduites par lot :
 
 - **lot 1** : §§ 1 à 4, 6 et 7, 8.1, 9, 10.1 et 10.2, 11 et 12 ;
 - **lot 2** : § 5, § 8.2, § 10.3, et les compléments signalés « (lot 2) » ;
-- **lot 3** : § 16 (recherche, pagination, index, séquence, point d'extension).
+- **lot 3** : § 16 (recherche, pagination, index, séquence, point d'extension) ;
+- **lot 4** : § 17 (contrainte d'exclusion et types range, transactions et verrous, machine à états, remplacement d'une implémentation, démo vivante).
 
 ---
 
@@ -283,7 +284,7 @@ Le front trie avec `Intl.Collator("fr", { sensitivity: "base" })` : « eba » < 
 
 - `ISourceRendezVousPatient` ([Patients/ISourceRendezVousPatient.cs:36](../src/CliniRdv.Infrastructure/Patients/ISourceRendezVousPatient.cs#L36)) isole ce qui dépend des RDV : le périmètre du médecin, les repères et l'historique.
   - Aujourd'hui, `AucunRendezVousPatient` renvoie des listes vides ; il est enregistré par `TryAddScoped` ([InjectionDependances.cs:61](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L61)).
-  - Au lot Rendez-vous, une implémentation EF Core prendra sa place, sans toucher au service ni aux règles.
+  - Au lot Rendez-vous, une implémentation EF Core a pris sa place, sans toucher au service ni aux règles (§ 17.4).
 - Les tests remplacent la source par `SourceRendezVousDeTest`, une liste en mémoire ([Integration/PatientsDeTest.cs:19](../tests/CliniRdv.Tests/Integration/PatientsDeTest.cs#L19)) : `RemoveAll` puis `AddSingleton` dans `ConfigureTestServices` ([:50](../tests/CliniRdv.Tests/Integration/PatientsDeTest.cs#L50)). Le périmètre du médecin et les repères sont ainsi déjà testés de bout en bout.
 - **Django** : on ferait la même chose avec `mock.patch` sur une fonction de service, ou en injectant une classe par les settings.
 
@@ -295,3 +296,75 @@ Le front trie avec `Intl.Collator("fr", { sensitivity: "base" })` : « eba » < 
 - **Django REST Framework** : `serializer.initial_data` et `partial=True`.
 - Énumération au format du front : les motifs de doublon s'écrivent « telephone » en minuscules. Le convertisseur global écrirait « Telephone » : la projection JSON écrit donc la chaîne elle-même ([Patients/Contrats.cs:85](../src/CliniRdv.Api/Patients/Contrats.cs#L85)).
 
+## 17. Lot 4 : rendez-vous
+
+### 17.1 Anti double réservation : contrainte d'exclusion et types range
+
+Le contrôle « ce créneau est-il libre ? » est fait en C# avant l'écriture ([ServiceRendezVous.cs](../src/CliniRdv.Infrastructure/RendezVous/ServiceRendezVous.cs), `ControlerCreneauAsync`). Mais deux requêtes simultanées peuvent le passer toutes les deux, puis écrire chacune leur RDV. Seule la base peut le garantir.
+
+- **Type range** : `tstzrange(debut, fin, '[)')` est un intervalle d'instants, borne de début incluse, borne de fin exclue. Avec `[)`, un RDV 10h00-10h30 et un RDV 10h30-11h00 ne se chevauchent pas : c'est la règle « bout à bout » du front. L'opérateur `&&` teste le chevauchement de deux intervalles.
+- **Contrainte d'exclusion** : la généralisation d'une contrainte d'unicité. `UNIQUE` interdit deux lignes dont les valeurs sont **égales** ; `EXCLUDE` interdit deux lignes pour lesquelles **tous** les opérateurs donnés sont vrais ([Migrations/20261228234355_Lot4RendezVous.cs:115](../src/CliniRdv.Infrastructure/Persistance/Migrations/20261228234355_Lot4RendezVous.cs#L115)) :
+
+  ```sql
+  EXCLUDE USING gist (medecin_id WITH =, tstzrange(debut, fin, '[)') WITH &&) WHERE (statut <> 'Annule')
+  ```
+
+  Autrement dit : pas deux RDV du même médecin dont les créneaux se chevauchent, parmi les RDV non annulés. La même existe pour le patient ([:120](../src/CliniRdv.Infrastructure/Persistance/Migrations/20261228234355_Lot4RendezVous.cs#L120)).
+- **GiST et `btree_gist`** : la contrainte s'appuie sur un index GiST, qui sait indexer des intervalles mais pas l'égalité d'un `uuid`. L'extension `btree_gist` lui apprend l'égalité sur les types ordinaires. Elle est déclarée dans le modèle ([CliniRdvDbContext.cs:35](../src/CliniRdv.Infrastructure/Persistance/CliniRdvDbContext.cs#L35)), donc créée par la migration.
+- **SQL à la main** : EF Core ne sait pas modéliser une contrainte d'exclusion. La migration générée a été complétée par `migrationBuilder.Sql(...)`, et son `Down` la supprime. Les noms sont des constantes ([Configurations.cs:181](../src/CliniRdv.Infrastructure/Persistance/Configurations.cs#L181)).
+- **Violation** : PostgreSQL répond SQLSTATE `23P01` avec le nom de la contrainte. `ErreursPostgres` la reconnaît ([ErreursPostgres.cs:20](../src/CliniRdv.Infrastructure/Persistance/ErreursPostgres.cs#L20)), et le service recommence sur une transaction neuve ; le contrôle voit alors l'autre RDV et répond le 409 habituel.
+- **Preuves** : `La_contrainte_d_exclusion_refuse_un_chevauchement_ecrit_directement` ([RendezVousTests.cs:333](../tests/CliniRdv.Tests/Integration/RendezVousTests.cs#L333)) et `Deux_transactions_simultanees_sans_controle_ni_verrou_la_base_n_en_garde_qu_une` ([:352](../tests/CliniRdv.Tests/Integration/RendezVousTests.cs#L352)) : la seconde insertion **attend** que la première soit validée, puis échoue.
+- **Django** : c'est natif, dans `django.contrib.postgres` : `ExclusionConstraint(expressions=[("medecin", RangeOperators.EQUAL), (TsTzRange("debut", "fin", RangeBoundary()), RangeOperators.OVERLAPS)], condition=~Q(statut="Annule"))`, plus `BtreeGistExtension()` dans une migration.
+
+### 17.2 Transactions, niveau d'isolation et verrous
+
+- **Transaction explicite** : `await using var transaction = await db.Database.BeginTransactionAsync(ct)` ([ServiceRendezVous.cs:114](../src/CliniRdv.Infrastructure/RendezVous/ServiceRendezVous.cs#L114)). Tout ce qui suit (lectures, `SaveChangesAsync`, journal) part dans la même transaction, validée par `CommitAsync`. Si la méthode sort sans `CommitAsync` (refus, exception), le `await using` appelle `DisposeAsync`, qui **annule**. Sans transaction explicite, chaque `SaveChangesAsync` est déjà atomique à lui seul.
+  - **Django** : `with transaction.atomic():`, qui valide à la sortie normale et annule sur exception.
+- **Niveau d'isolation** : on reste au niveau par défaut de PostgreSQL, *Read Committed*. Chaque requête voit ce qui était validé à son début : c'est pour cela qu'une nouvelle tentative, sur une transaction neuve, voit le RDV que l'autre requête vient de valider. *Serializable* aurait détecté plus de conflits, mais au prix d'erreurs `40001` à rejouer partout ; des verrous ciblés suffisent ici.
+- **Verrous de ligne** :
+  - la prise et la reprogrammation font `SELECT 1 FROM medecins WHERE id = … FOR SHARE` ([ServiceRendezVous.cs:255](../src/CliniRdv.Infrastructure/RendezVous/ServiceRendezVous.cs#L255)) ;
+  - la modification d'une fiche fait `FOR UPDATE` ([ServiceMedecins.cs:86](../src/CliniRdv.Infrastructure/Medecins/ServiceMedecins.cs#L86)).
+
+  Plusieurs prises peuvent tenir le verrou partagé ensemble ; une modification de la fiche attend qu'elles aient fini, et inversement. Ainsi un RDV pris pendant un changement d'horaires n'échappe pas au contrôle « RDV à reprogrammer ».
+  - Un verrou de ligne **n'écrit pas** la ligne : la version (`xmin`) de la fiche ne change pas, et aucun formulaire de fiche ouvert n'est périmé. Test : `Prise_et_reprogrammation_ne_changent_pas_la_version_de_la_fiche_medecin` ([RendezVousTests.cs:382](../tests/CliniRdv.Tests/Integration/RendezVousTests.cs#L382)).
+  - **Django** : `select_for_update()` (pour `FOR UPDATE`, et `no_key=True` pour `FOR NO KEY UPDATE`). `FOR SHARE` n'a pas d'équivalent dans l'ORM : il faut du SQL brut, comme ici.
+- **Verrous consultatifs** (*advisory locks*) : `pg_advisory_xact_lock(clé)` prend un verrou sur un **nombre** choisi par l'application, relâché à la fin de la transaction ([ServiceRendezVous.cs:263](../src/CliniRdv.Infrastructure/RendezVous/ServiceRendezVous.cs#L263)). On en prend un par médecin et un par patient, toujours dans l'ordre croissant des clés.
+  - **Pourquoi** : découvert par le test de six prises simultanées pour le même patient. Pendant le contrôle d'une contrainte d'exclusion, deux insertions qui se chevauchent attendent chacune la ligne, pas encore validée, de l'autre. PostgreSQL détecte ce cycle (*deadlock*, SQLSTATE `40P01`) au bout d'une seconde et abandonne l'une des deux, parfois en boucle quand elles sont nombreuses. Un index unique évite ce cycle (seule la seconde insertion attend la première) ; une contrainte d’exclusion contrôle les deux lignes déjà insérées, d’où cette limite connue.
+  - Avec les verrous consultatifs, deux écritures sur le même médecin ou le même patient passent l'une après l'autre : la seconde voit le RDV validé de la première et répond un 409 propre. L'ordre fixe des clés empêche tout cycle entre ces verrous.
+  - La contrainte reste la **garantie finale** (écritures directes, restauration d'une annulation, recalage de la démo), et `40P01` est traité comme `23P01` : une nouvelle tentative ([ErreursPostgres.cs:31](../src/CliniRdv.Infrastructure/Persistance/ErreursPostgres.cs#L31)).
+  - **Django** : rien dans l'ORM ; du SQL brut (`cursor.execute("SELECT pg_advisory_xact_lock(%s)", [cle])`) ou le paquet `django-pglocks`.
+- **Boucle de tentatives** : `for (var tentative = 1; ; tentative++)` avec `catch … when (…)` ([ServiceRendezVous.cs:111](../src/CliniRdv.Infrastructure/RendezVous/ServiceRendezVous.cs#L111), [:149](../src/CliniRdv.Infrastructure/RendezVous/ServiceRendezVous.cs#L149)). Le filtre `when` choisit les exceptions à rattraper **sans** dérouler la pile pour les autres. `ChangeTracker.Clear()` oublie les entités de la tentative ratée, pour repartir propre.
+
+### 17.3 Machine à états du RDV
+
+Un RDV naît `Planifie`. Il en sort par `Honore`, `Absent` ou `Annule`, et n'y revient que par la restauration, dans les 5 minutes, par l'auteur du changement.
+
+- **Qui décide** : les règles pures de [Regles/ReglesRdv.cs](../src/CliniRdv.Domaine/Regles/ReglesRdv.cs) (schéma en tête de fichier). Chaque transition a sa fonction de garde, qui renvoie la première règle qui refuse, ou `null` : `RefusStatut` ([:31](../src/CliniRdv.Domaine/Regles/ReglesRdv.cs#L31)), `RefusAnnulation` ([:43](../src/CliniRdv.Domaine/Regles/ReglesRdv.cs#L43)), `RefusArrivee` ([:56](../src/CliniRdv.Domaine/Regles/ReglesRdv.cs#L56)), `RefusRestauration` ([:71](../src/CliniRdv.Domaine/Regles/ReglesRdv.cs#L71)).
+- **Qui applique** : les méthodes de l'entité, une fois la transition permise : `Terminer` ([Domaine/RendezVous/Rdv.cs:72](../src/CliniRdv.Domaine/RendezVous/Rdv.cs#L72)), qui refuse tout autre statut que Honoré et Absent, `Annuler` ([:79](../src/CliniRdv.Domaine/RendezVous/Rdv.cs#L79)) et `Restaurer` ([:88](../src/CliniRdv.Domaine/RendezVous/Rdv.cs#L88)). Le service enchaîne : charger → 404 → 403 → version → garde → appliquer → journaliser → enregistrer.
+- **Mémoire de la restauration** : l'état d'avant vit dans `changements_statut_rdv` ([Domaine/RendezVous/ChangementStatutRdv.cs](../src/CliniRdv.Domaine/RendezVous/ChangementStatutRdv.cs)), avec `VersionApres`, la version du RDV juste après le changement ([:26](../src/CliniRdv.Domaine/RendezVous/ChangementStatutRdv.cs#L26)). Si le RDV a changé depuis, les versions diffèrent et la restauration est refusée (`aucun-changement`).
+  - Pourquoi une autre table : `VersionApres` est le `xmin` obtenu par l'`UPDATE`. L'écrire dans la même ligne déclencherait un second `UPDATE`, donc un nouveau `xmin` : la valeur serait fausse aussitôt écrite. C'est la convention « rien d'écrit hors édition dans la ligne versionnée » (§ 11).
+  - `EnregistrerAsync` ([ServiceRendezVous.cs:409](../src/CliniRdv.Infrastructure/RendezVous/ServiceRendezVous.cs#L409)) fait donc deux `SaveChangesAsync` dans **une** transaction : le premier met à jour le RDV, et EF relit le nouveau `xmin` (`RETURNING xmin`) ; le second écrit le changement avec cette valeur ([:423](../src/CliniRdv.Infrastructure/RendezVous/ServiceRendezVous.cs#L423)). L'ancien est supprimé par `ExecuteDeleteAsync` ([:424](../src/CliniRdv.Infrastructure/RendezVous/ServiceRendezVous.cs#L424)), un `DELETE … WHERE` envoyé tel quel, sans charger les lignes (le `QuerySet.delete()` de Django).
+- **Identité suivie sans recopie** : le RDV ne garde que `patient_id` et `medecin_id`, et les lectures joignent le dossier et la fiche (`Lus`, [ServiceRendezVous.cs:454](../src/CliniRdv.Infrastructure/RendezVous/ServiceRendezVous.cs#L454)). Une projection LINQ avec `join` devient un `INNER JOIN` ; l'entité `Rdv` projetée reste suivie par EF, donc modifiable. Test : `L_identite_du_patient_suit_le_dossier_sans_changer_la_version_du_rdv` ([RendezVousTests.cs:875](../tests/CliniRdv.Tests/Integration/RendezVousTests.cs#L875)).
+- **Django** : `django-fsm`, avec `@transition(field=statut, source="Planifie", target="Honore", conditions=[a_commence])`. Ici, gardes et transitions sont séparées pour que les gardes, pures, se testent sans base.
+
+### 17.4 Remplacer une implémentation par l'injection de dépendances
+
+Aux lots 2 et 3, `ServiceMedecins` et `ServicePatients` demandaient une **interface** (`ISourceRendezVousMedecin`, `ISourceRendezVousPatient`), branchée sur des implémentations vides. Au lot 4, seule la ligne d'enregistrement change ([InjectionDependances.cs:62-63](../src/CliniRdv.Infrastructure/InjectionDependances.cs#L62-L63)) :
+
+```csharp
+services.AddScoped<ISourceRendezVousMedecin, SourceRendezVousMedecinEf>();
+services.AddScoped<ISourceRendezVousPatient, SourceRendezVousPatientEf>();
+```
+
+- Les services, leurs règles et leurs tests n'ont pas changé : le conteneur leur donne désormais [SourceRendezVousMedecinEf](../src/CliniRdv.Infrastructure/Medecins/ISourceRendezVousMedecin.cs#L27) et [SourceRendezVousPatientEf](../src/CliniRdv.Infrastructure/Patients/ISourceRendezVousPatient.cs#L39), qui lisent la table `rendez_vous`.
+- **`AddScoped`** : une instance par requête HTTP, comme le `DbContext` dont elles dépendent. Avant, c'était `TryAddScoped` : « enregistre, sauf si quelqu'un l'a déjà fait ». Les implémentations vides ont été supprimées.
+- **Le dernier enregistrement gagne** : pour une interface résolue seule, le conteneur prend le dernier `Add`. Les tests des patients font encore `RemoveAll` puis `AddSingleton` d'une source en mémoire ([Integration/PatientsDeTest.cs:50](../tests/CliniRdv.Tests/Integration/PatientsDeTest.cs#L50)) : `ConfigureTestServices` passe après `Program.cs`, donc leur faux remplace la vraie source. C'est pourquoi les tests du lot 3 passent sans changement, et que d'autres tests (lot 4) exercent la vraie source.
+- **Django** : l'équivalent est un backend choisi par les settings (`EMAIL_BACKEND = "…"`, chargé par `import_string`) ; on passe de `locmem` à `smtp` sans toucher au code qui envoie.
+
+### 17.5 La démo vivante : commande, ressource embarquée, horloge de test
+
+- **Commande** : `dotnet run --project src/CliniRdv.Api -- reinitialiser-demo [--forcer]`. `Program.cs` filtre les arguments par un *list pattern* C# : `args is ["reinitialiser-demo", .. var options]` ([Program.cs:35](../src/CliniRdv.Api/Program.cs#L35)), avant de démarrer le serveur. C'est une *management command* de Django (`manage.py reinitialiser_demo`). Au démarrage, le même recalage s'exécute si `Demo__Activer=true` ([Demarrage/Commandes.cs:51](../src/CliniRdv.Api/Demarrage/Commandes.cs#L51)) ; une erreur y est journalisée sans empêcher le démarrage.
+- **Ressource embarquée** : les 381 RDV du front sont exportés dans `Demo/rendez-vous-demo.json`, compilé **dans** la DLL (`EmbeddedResource`, [CliniRdv.Infrastructure.csproj:17](../src/CliniRdv.Infrastructure/CliniRdv.Infrastructure.csproj#L17)) et relu par `GetManifestResourceStream` ([ReinitialisationDemo.cs:191](../src/CliniRdv.Infrastructure/Demo/ReinitialisationDemo.cs#L191)). Aucun fichier à copier à côté de l'exécutable, dans l'image Docker comme ailleurs. Django : une *fixture* JSON, mais lue sur disque.
+- **Décalage par semaines entières** : une règle pure ([Regles/ReglesDemo.cs:29](../src/CliniRdv.Domaine/Regles/ReglesDemo.cs#L29)) calcule le décalage entre le lundi de la semaine courante et le lundi 7 décembre 2026 ; une autre remet les statuts en accord avec l'heure ([:33](../src/CliniRdv.Domaine/Regles/ReglesDemo.cs#L33)). Seuls les RDV aux identifiants de démo sont supprimés puis recréés ([ReinitialisationDemo.cs:114-115](../src/CliniRdv.Infrastructure/Demo/ReinitialisationDemo.cs#L114-L115)), et un RDV de démo est sauté si un RDV d'utilisateur tient son créneau ([:128](../src/CliniRdv.Infrastructure/Demo/ReinitialisationDemo.cs#L128)).
+- **Tester le temps qui passe** : `FakeTimeProvider.Advance(TimeSpan.FromDays(7))` ([ReinitialisationDemoTests.cs:108](../tests/CliniRdv.Tests/Integration/ReinitialisationDemoTests.cs#L108)) fait passer une semaine en une ligne. L'horloge de test n'avance que vers l'avant : tout le parcours (calée, idempotente, semaine suivante) tient donc dans un seul test. C'est `freezegun` en Python.
+- **Une base à part pour une fixture** : `FabriqueDemo` ([:156](../tests/CliniRdv.Tests/Integration/ReinitialisationDemoTests.cs#L156)) crée sa propre base PostgreSQL dans `InitializeAsync` (`IAsyncLifetime` sur une fixture de classe) et la supprime dans `DisposeAsync`. La démo y sème ses comptes et ses RDV sans gêner les autres classes, qui partagent la base commune.

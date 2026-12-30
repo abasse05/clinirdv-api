@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CliniRdv.Domaine.Regles;
 
 namespace CliniRdv.Api.Http;
 
@@ -57,6 +58,20 @@ public static class CorpsJson
     {
         if (!objet.TryGetProperty(nom, out var v) || v.ValueKind == JsonValueKind.Null) return null;
         return v.ValueKind == JsonValueKind.String ? v.GetString() : v.GetRawText();
+    }
+
+    /// <summary>Un champ tel que le voit <c>typeof</c> côté front : absent, <c>null</c>, texte, booléen ou autre.</summary>
+    public static ValeurJson LireValeur(JsonElement objet, string nom)
+    {
+        if (!objet.TryGetProperty(nom, out var v)) return ValeurJson.Absente;
+        return v.ValueKind switch
+        {
+            JsonValueKind.Null => ValeurJson.Nulle,
+            JsonValueKind.String => ValeurJson.Chaine(v.GetString()!),
+            JsonValueKind.True => ValeurJson.DeBooleen(true),
+            JsonValueKind.False => ValeurJson.DeBooleen(false),
+            _ => ValeurJson.Autre,
+        };
     }
 
     /// <summary>Tableau JSON, ou <c>null</c> (absent, <c>null</c>, pas un tableau).</summary>

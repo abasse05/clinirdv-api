@@ -4,6 +4,7 @@ using CliniRdv.Api.Demarrage;
 using CliniRdv.Api.Http;
 using CliniRdv.Api.Medecins;
 using CliniRdv.Api.Patients;
+using CliniRdv.Api.RendezVous;
 using CliniRdv.Api.Sante;
 using CliniRdv.Infrastructure;
 
@@ -30,6 +31,9 @@ var app = builder.Build();
 // Commande « migrer » : applique les migrations puis s'arrête, sans démarrer le serveur web.
 if (args is ["migrer", ..]) return await Commandes.MigrerAsync(app);
 
+// Commande « reinitialiser-demo [--forcer] » : recale les RDV de démonstration sur la semaine courante, puis s'arrête.
+if (args is ["reinitialiser-demo", .. var options]) return await Commandes.ReinitialiserDemoAsync(app, options.Contains("--forcer"));
+
 await Commandes.PreparerAsync(app);
 
 // Pipeline de middlewares : chaque requête les traverse dans cet ordre (et la réponse en sens inverse).
@@ -48,6 +52,7 @@ app.MapperAuth();
 app.MapperMedecins();
 app.MapperComptes();
 app.MapperPatients();
+app.MapperRendezVous();
 
 await app.RunAsync();
 return 0;

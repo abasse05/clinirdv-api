@@ -150,6 +150,54 @@ public static class Problemes
         return Resultat(probleme);
     }
 
+    /// <summary>
+    /// 400 « Requête invalide » avec un message par champ (<c>errors.{champ}</c>) et un <c>detail</c> qui les met bout à
+    /// bout, comme <c>demandeInvalide</c> du BFF (prise et reprogrammation de RDV).
+    /// </summary>
+    public static IResult DemandeInvalide(IReadOnlyList<ErreurChamp> erreurs)
+    {
+        ArgumentNullException.ThrowIfNull(erreurs);
+        return TypedResults.Problem(new HttpValidationProblemDetails(erreurs.ToDictionary(e => e.Champ, e => new[] { e.Message }))
+        {
+            Status = StatusCodes.Status400BadRequest,
+            Title = "Requête invalide",
+            Detail = string.Join(" ", erreurs.Select(e => e.Message)),
+            Type = TypesProbleme.ParDefaut,
+        });
+    }
+
+    /// <summary>409 <c>etat-incompatible</c> avec sa <c>raison</c> stable et la phrase prête à afficher (<c>refus</c> du BFF).</summary>
+    public static IResult Refus(RaisonRefus raison)
+    {
+        ArgumentNullException.ThrowIfNull(raison);
+        var probleme = Creer(StatusCodes.Status409Conflict, "Action impossible", raison.Message, TypesProbleme.EtatIncompatible);
+        probleme.Extensions["raison"] = raison.Code;
+        return Resultat(probleme);
+    }
+
+    /// <summary>422 <c>creneau-invalide</c> : le créneau ne peut pas être réservé (règle dans <c>raison</c>).</summary>
+    public static IResult CreneauInvalide(RaisonRefus raison)
+    {
+        ArgumentNullException.ThrowIfNull(raison);
+        var probleme = Creer(StatusCodes.Status422UnprocessableEntity, "Créneau impossible", raison.Message, TypesProbleme.CreneauInvalide);
+        probleme.Extensions["raison"] = raison.Code;
+        return Resultat(probleme);
+    }
+
+    /// <summary>409 <c>creneau-pris</c> avec les prochains créneaux libres du même médecin (extension <c>creneauxProposes</c>).</summary>
+    public static IResult CreneauPris(object creneauxProposes)
+    {
+        var probleme = Creer(StatusCodes.Status409Conflict, "Créneau déjà pris", "Ce créneau vient d’être pris par un autre rendez-vous.",
+            TypesProbleme.CreneauPris);
+        probleme.Extensions["creneauxProposes"] = creneauxProposes;
+        return Resultat(probleme);
+    }
+
+    /// <summary>409 <c>patient-indisponible</c> : le patient a déjà un RDV qui chevauche ce créneau (sans donnée patient ni médecin).</summary>
+    public static IResult PatientIndisponible() =>
+        Resultat(Creer(StatusCodes.Status409Conflict, "Patient déjà attendu", "Ce patient a déjà un rendez-vous qui chevauche ce créneau.",
+            TypesProbleme.PatientIndisponible));
+
     /// <summary>Écrit un ProblemDetails hors endpoint (middleware, gestionnaire d'autorisation).</summary>
     public static async Task EcrireAsync(HttpContext contexte, ProblemDetails probleme)
     {

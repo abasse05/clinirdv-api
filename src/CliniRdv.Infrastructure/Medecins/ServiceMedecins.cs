@@ -78,6 +78,12 @@ public sealed class ServiceMedecins(CliniRdvDbContext db, ISourceRendezVousMedec
     {
         ArgumentNullException.ThrowIfNull(acteur);
         ArgumentNullException.ThrowIfNull(donnees);
+        // Verrou exclusif sur la fiche jusqu'à la fin de la transaction : une prise ou une reprogrammation de RDV en cours
+        // (verrou partagé, ServiceRendezVous) finit d'abord, et ses RDV sont lus ci-dessous ; une prise qui arrive ensuite
+        // attend, puis lit les nouveaux horaires. Aucun RDV pris entre la lecture et l'écriture ne passe inaperçu.
+        // Read Committed suffit : chaque requête qui suit le verrou voit les données validées à jour.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlAsync($"SELECT 1 FROM medecins WHERE id = {id} FOR UPDATE", ct);
         var medecin = await db.Medecins.SingleOrDefaultAsync(m => m.Id == id, ct);
         if (medecin is null) return new ResultatModificationMedecin.Introuvable();
         if (medecin.Version.ToString(CultureInfo.InvariantCulture) != versionAttendue) return new ResultatModificationMedecin.VersionPerimee();
@@ -100,6 +106,7 @@ public sealed class ServiceMedecins(CliniRdvDbContext db, ISourceRendezVousMedec
         try
         {
             await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
         }
         catch (DbUpdateConcurrencyException)
         {

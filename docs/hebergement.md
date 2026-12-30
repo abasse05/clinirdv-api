@@ -30,7 +30,7 @@ Dans les deux cas, c’est la même image Docker, configurée uniquement par des
 | `Bff__Cle` | oui | Clé partagée avec le BFF (32 caractères au moins), identique à celle configurée côté Next.js. |
 | `Bff__ClePrecedente` | non | Ancienne clé du BFF, acceptée pendant une rotation. |
 | `ASPNETCORE_ENVIRONMENT` | non | `Production` par défaut. `Demo` pour une démo hébergée. |
-| `Demo__Activer` | non | `true` : crée les comptes de démonstration au démarrage. **Refusé en `Production`.** |
+| `Demo__Activer` | non | `true` : crée les données de démonstration au démarrage et recale les RDV de démo sur la semaine courante (voir « Démo hébergée »). **Refusé au démarrage en `Production`.** |
 | `Migrations__AuDemarrage` | non | `true` : applique les migrations au démarrage (secours, voir plus bas). |
 | `Jwt__Emetteur`, `Jwt__Audience` | non | `clinirdv-api` / `clinirdv-bff` par défaut. |
 | `LimiteIp__Requetes`, `LimiteIp__FenetreSecondes` | non | Limite de la connexion par IP : 30 requêtes par 300 s par défaut. |
@@ -66,6 +66,40 @@ dotnet run --project src/CliniRdv.Api -- migrer    # en développement
 >
 > puis crée la table et applique les migrations. La dernière ligne utile est `Migrations appliquées : N (…)`, et le code de sortie est 0. Ces deux lignes n’apparaissent plus aux migrations suivantes. Un vrai échec se reconnaît à un code de sortie non nul et à une exception non gérée.
 
+## Démo hébergée
+
+La démo du portfolio tourne avec `ASPNETCORE_ENVIRONMENT=Demo` et `Demo__Activer=true`.
+
+- **Garde-fou** : `Demo__Activer=true` en environnement `Production` est refusé au démarrage, car les mots de passe de démonstration sont publics. Une démo hébergée doit donc déclarer l’environnement `Demo`, qui se comporte comme `Production` pour tout le reste (HSTS, mêmes en-têtes, pas de user-secrets).
+- **Au démarrage**, si `Demo__Activer=true` :
+  1. seed des comptes, des six fiches médecins et des 35 dossiers patients du front (idempotent : rien n’est recréé s’ils existent) ;
+  2. recalage des 381 RDV de démo, s’ils ne sont pas déjà sur la semaine courante.
+  Un échec du recalage est journalisé (« Recalage des RDV de démo impossible ») et n’empêche pas l’API de démarrer.
+- **Recalage** : la démo du front est écrite autour du lundi 7 décembre 2026. L’API garde l’heure réelle et décale les RDV de démo d’un nombre entier de semaines : même jour de la semaine, même heure. Les statuts sont ensuite remis en accord avec l’heure réelle :
+  - un RDV annulé reste annulé ;
+  - un RDV fini, encore planifié dans la démo, devient Honoré, ou Absent pour environ un sur dix, toujours les mêmes ;
+  - un RDV pas encore fini redevient Planifié.
+- **Ce que le recalage ne touche pas** :
+  - les RDV pris par les visiteurs, jamais modifiés. Si l’un d’eux occupe le créneau d’un RDV de démo (même médecin ou même patient), ce RDV de démo est sauté ;
+  - le journal d’audit, en ajout seul : ses entrées gardent le libellé de leur époque ;
+  - les comptes, fiches et dossiers (voir « Mode vitrine » dans `docs/finitions.md`).
+
+  Les changements de statut mémorisés des RDV de démo sont supprimés : on ne peut plus les « annuler » après un recalage.
+- **Chaque semaine** : sans redémarrage, la démo reste calée sur la semaine de son démarrage. Pour qu’elle suive le calendrier, lancer chaque nuit (ou au moins chaque lundi matin) la commande `reinitialiser-demo` :
+
+  ```bash
+  dotnet CliniRdv.Api.dll reinitialiser-demo            # dans l’image
+  dotnet CliniRdv.Api.dll reinitialiser-demo --forcer   # recrée même si la démo est déjà calée
+  # VPS, par cron (par exemple à 03h00) :
+  # 0 3 * * * cd /opt/clinirdv && docker compose run --rm --no-deps api reinitialiser-demo
+  ```
+
+  - Elle ne recrée que les RDV de démo, et seulement s’ils ne sont pas calés sur la semaine courante (sauf avec `--forcer`).
+  - **Critère unique : `Demo__Activer=true`**, quel que soit l’environnement. Sinon, refus clair et code de sortie 1, base intacte. Code 1 aussi si les fiches ou les dossiers de démo manquent : l’API doit avoir démarré une fois avec la démo.
+  - Sur Render : un *Cron Job* avec la même image et la même commande, ou un redémarrage planifié du service (le recalage se fait au démarrage).
+  - Non vérifié dans Docker (pas d’accès au démon sur la machine de développement) : la commande a été vérifiée par les tests d’intégration et par `dotnet run`.
+- **Après une modification des RDV de démo du front** (`RDV_DEMO`, `lib/demo.ts`) : réexporter `src/CliniRdv.Infrastructure/Demo/rendez-vous-demo.json`, une ligne JSON par RDV : `id`, `patient`, `medecin`, `debut`, `fin`, `motif`, `precisions`, `statut`, `motifAnnulation`, `commentaireAnnulation`, `rappelSms`, `creePar`, `creeLe`, dates de la semaine du 7 décembre 2026. Par exemple, un test vitest jetable qui importe `RDV_DEMO` et écrit le fichier. Le fichier est embarqué dans la DLL : recompiler, puis lancer `reinitialiser-demo --forcer`.
+
 ## VPS avec docker compose
 
 `docker-compose.yml` décrit trois services :
@@ -97,7 +131,7 @@ curl -s http://127.0.0.1:8080/sante
   La clé du BFF protège alors l’API, en plus du JWT. Le proxy termine le TLS, donc l’API voit des requêtes HTTP et n’ajoute pas `Strict-Transport-Security` (`UseHsts` ne s’applique qu’aux requêtes HTTPS). Ajouter cet en-tête dans le proxy si on le souhaite, même si aucun navigateur n’appelle l’API.
 - **Mise à jour** : `git pull && docker compose up -d --build`. Le service `migrations` repasse avant la nouvelle API.
 - **Sauvegardes** : `docker compose exec postgres pg_dump -U clinirdv clinirdv > sauvegarde-$(date +%F).sql`, à planifier (cron) et à copier hors de la machine.
-- **Démo hébergée** : `ASPNETCORE_ENVIRONMENT=Demo` et `DEMO_ACTIVER=true` dans `.env`.
+- **Démo hébergée** : `ASPNETCORE_ENVIRONMENT=Demo` et `DEMO_ACTIVER=true` dans `.env`, puis le cron de `reinitialiser-demo` (voir « Démo hébergée »).
 
 ## Render + Neon
 

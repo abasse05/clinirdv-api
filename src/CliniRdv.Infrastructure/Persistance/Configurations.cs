@@ -3,6 +3,7 @@ using CliniRdv.Domaine.Comptes;
 using CliniRdv.Domaine.Medecins;
 using CliniRdv.Domaine.Patients;
 using CliniRdv.Domaine.Regles;
+using CliniRdv.Domaine.RendezVous;
 using CliniRdv.Domaine.Sessions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -167,5 +168,52 @@ internal sealed class ConfigurationEntreeAudit : IEntityTypeConfiguration<Entree
         // Listes stockées en jsonb dans la ligne : une entrée du journal se lit toujours d'un bloc.
         b.OwnsMany(e => e.Changements, c => c.ToJson());
         b.OwnsMany(e => e.ChampsInchanges, c => c.ToJson());
+    }
+}
+
+internal sealed class ConfigurationRdv : IEntityTypeConfiguration<Rdv>
+{
+    /// <summary>
+    /// Contraintes d'exclusion (créées en SQL par la migration <c>Lot4RendezVous</c> : EF Core ne sait pas les modéliser).
+    /// Deux RDV non annulés du même médecin, ou du même patient, ne peuvent pas avoir des plages
+    /// <c>tstzrange(debut, fin, '[)')</c> qui se chevauchent (<c>&amp;&amp;</c>). Bout à bout, elles ne se chevauchent pas.
+    /// </summary>
+    public const string ExclusionMedecin = "ex_rendez_vous_medecin_creneau";
+
+    public const string ExclusionPatient = "ex_rendez_vous_patient_creneau";
+
+    public void Configure(EntityTypeBuilder<Rdv> b)
+    {
+        // tstzrange refuse une borne basse après la borne haute : la contrainte CHECK garde la plage toujours valide.
+        b.ToTable("rendez_vous", t => t.HasCheckConstraint("ck_rendez_vous_fin_apres_debut", "fin > debut"));
+        b.HasKey(r => r.Id);
+        // Identité du patient et du médecin lue par jointure, jamais recopiée (Rdv) ; ni l'un ni l'autre n'est supprimé.
+        b.HasOne<Patient>().WithMany().HasForeignKey(r => r.PatientId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<Medecin>().WithMany().HasForeignKey(r => r.MedecinId).OnDelete(DeleteBehavior.Restrict);
+        b.Property(r => r.Motif).HasMaxLength(ReglesSaisieRdv.MotifMax);
+        b.Property(r => r.Precisions).HasMaxLength(ReglesSaisieRdv.PrecisionsMax);
+        b.Property(r => r.CommentaireAnnulation).HasMaxLength(ReglesSaisieRdv.CommentaireAnnulationMax);
+        b.Property(r => r.CreePar).HasMaxLength(120);
+        b.Ignore(r => r.VersionTexte);
+        b.Property(r => r.Version).IsRowVersion();
+
+        // Agenda d'un médecin (et occupation de ses créneaux), RDV d'un patient (repères, historique, chevauchement),
+        // liste d'une période tous médecins.
+        b.HasIndex(r => new { r.MedecinId, r.Debut });
+        b.HasIndex(r => new { r.PatientId, r.Debut });
+        b.HasIndex(r => r.Debut);
+    }
+}
+
+internal sealed class ConfigurationChangementStatutRdv : IEntityTypeConfiguration<ChangementStatutRdv>
+{
+    public void Configure(EntityTypeBuilder<ChangementStatutRdv> b)
+    {
+        // Une ligne au plus par RDV, hors de la ligne versionnée du RDV (voir ChangementStatutRdv).
+        b.ToTable("changements_statut_rdv");
+        b.HasKey(c => c.RendezVousId);
+        b.HasOne<Rdv>().WithOne().HasForeignKey<ChangementStatutRdv>(c => c.RendezVousId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<Utilisateur>().WithMany().HasForeignKey(c => c.AuteurId).OnDelete(DeleteBehavior.Restrict);
+        b.Property(c => c.CommentaireAnnulationAvant).HasMaxLength(ReglesSaisieRdv.CommentaireAnnulationMax);
     }
 }

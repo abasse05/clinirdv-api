@@ -20,11 +20,11 @@ API .NET 10 de **CliniRdv**, l'application de rendez-vous de la **Clinique Les P
 - Lots livrés :
   - **lot 1** : socle et authentification ;
   - **lot 2** : médecins et comptes (Admin) ;
-  - **lot 3** : patients (liste avec recherche et pagination, fiche, historique, création et modification avec doublons possibles).
-  - Lots suivants : rendez-vous, journal (lecture), statistiques.
-- **Points d'extension du lot Rendez-vous** : deux interfaces, aujourd'hui branchées sur des implémentations vides. Au lot RDV, fournir une implémentation EF Core qui lit les RDV et remplacer l'enregistrement dans `InjectionDependances`.
-  - `ISourceRendezVousMedecin` (`Infrastructure/Medecins/`), aujourd'hui `AucunRendezVous`. Les règles de reprogrammation (`Domaine/Regles/ReglesReprogrammation.cs`), le 409 `rdv-a-reprogrammer` et son journal sont prêts.
-  - `ISourceRendezVousPatient` (`Infrastructure/Patients/`), aujourd'hui `AucunRendezVousPatient`. Elle fournit le périmètre du médecin, les repères de la liste et l'historique. Les règles (`ReglesPatients.Reperes`, `TrierHistorique`, `DerniereVisite`) et le JSON `RendezVousJson` (`Api/RendezVous/`) sont prêts et testés avec une source en mémoire. La recopie de l'identité du patient dans les RDV (§ 5) y est notée.
+  - **lot 3** : patients (liste avec recherche et pagination, fiche, historique, création et modification avec doublons possibles) ;
+  - **lot 4** : rendez-vous (liste, fiche, créneaux d'un médecin, prise, reprogrammation, arrivée, statut, annulation, restauration), anti double réservation par contraintes d'exclusion, RDV de démo recalés sur la semaine courante.
+  - Lots suivants : journal (lecture), statistiques.
+- **Points d'extension des lots 2 et 3, branchés au lot 4** : `ISourceRendezVousMedecin` → `SourceRendezVousMedecinEf` (`Infrastructure/Medecins/`), `ISourceRendezVousPatient` → `SourceRendezVousPatientEf` (`Infrastructure/Patients/`), enregistrés dans `InjectionDependances`. Les tests des patients substituent encore une source en mémoire (`FabriquePatients`).
+- **Identité du patient et du médecin dans un RDV** : jamais recopiée. Le RDV garde `patient_id` et `medecin_id`, et les lectures joignent le dossier et la fiche (`ServiceRendezVous.Lus`) : un changement de nom ou de téléphone suit sans changer la version du RDV.
 
 ## Architecture
 
@@ -33,10 +33,11 @@ CliniRdv.slnx
 src/CliniRdv.Domaine/          entités et règles pures (aucune dépendance) : Comptes/, Medecins/, Patients/, RendezVous/,
                                Sessions/, Audit/, Regles/
 src/CliniRdv.Infrastructure/   EF Core + Npgsql (Persistance/, Migrations/), Securite/ (hachage, JWT, jetons opaques),
-                               Auth/, Medecins/, Comptes/, Patients/ (services), Demo/ (seed), Maintenance/ (nettoyage horaire)
+                               Auth/, Medecins/, Comptes/, Patients/, RendezVous/ (services), Demo/ (seed, RDV de démo
+                               embarqués et leur recalage), Maintenance/ (nettoyage horaire)
 src/CliniRdv.Api/              hôte ASP.NET Core en Minimal API : Http/ (conventions communes, IfMatch), Auth/, Medecins/,
-                               Comptes/, Patients/, RendezVous/ (contrats JSON), Sante/, Demarrage/ (commandes migrer et
-                               sante), Program.cs (pipeline)
+                               Comptes/, Patients/, RendezVous/, Sante/, Demarrage/ (commandes migrer, reinitialiser-demo
+                               et sante), Program.cs (pipeline)
 tests/CliniRdv.Tests/          xUnit v3 : Unitaires/ (règles), Integration/ (WebApplicationFactory + vrai PostgreSQL)
 scripts/postgres-local.sh      base locale et user-secrets
 docs/hebergement.md            VPS (docker compose), Render + Neon
@@ -58,6 +59,8 @@ docs/apprendre.md              les notions .NET du projet, expliquées et situé
   - Un champ écrit hors de toute édition (la dernière connexion) vit hors de la ligne versionnée, sinon il périme les formulaires ouverts : `Utilisateur.Connexion`, type possédé dans `connexions_comptes`. Les repères de RDV d'un patient sont calculés à la lecture, jamais stockés.
   - Recherche des patients : colonnes normalisées en C# (`Patient.Recherche`, `CleIdentite`), écrites avec l'édition, et index GIN `pg_trgm`. Tri : collation ICU non déterministe `fr_base` sur `nom` et `prenoms`.
   - Numéro de dossier : identité `BY DEFAULT`, tiré par `nextval` avant l'insertion ; le seed fait `setval` après ses numéros fixes. Les tests redémarrent l'identité à 100 000.
+  - RDV : deux contraintes d'exclusion (`btree_gist`, `tstzrange(debut, fin, '[)')`, par médecin et par patient, RDV non annulés), écrites en SQL dans la migration `Lot4RendezVous`. Avant d'écrire un créneau : transaction, `FOR SHARE` sur la fiche médecin (la modification de fiche prend `FOR UPDATE`), puis verrous consultatifs `pg_advisory_xact_lock` sur le médecin et le patient, dans l'ordre des clés (sinon interblocages 40P01). 23P01 et 40P01 → nouvelle tentative, qui relit et répond le 409 habituel.
+  - Changement de statut à restaurer : table `changements_statut_rdv` (avec `version_apres`), jamais dans la ligne versionnée du RDV.
 
 ## Conventions
 
@@ -91,7 +94,8 @@ dotnet build                                           # zéro avertissement att
 dotnet test                                            # unitaires + intégration (Microsoft.Testing.Platform)
 dotnet run --project src/CliniRdv.Api -- migrer        # applique les migrations puis s'arrête
 dotnet run --project src/CliniRdv.Api                  # http://localhost:5080
-Demo__Activer=true dotnet run --project src/CliniRdv.Api   # avec les comptes de démonstration
+Demo__Activer=true dotnet run --project src/CliniRdv.Api   # avec les données de démonstration (RDV recalés au démarrage)
+Demo__Activer=true dotnet run --project src/CliniRdv.Api -- reinitialiser-demo [--forcer]   # recale les RDV de démo
 dotnet tool run dotnet-ef migrations add <Nom> \
   --project src/CliniRdv.Infrastructure --startup-project src/CliniRdv.Api --output-dir Persistance/Migrations
 docker compose up -d --build                           # VPS (voir docs/hebergement.md)
@@ -109,7 +113,7 @@ docker compose up -d --build                           # VPS (voir docs/hebergem
 | `Jwt__Emetteur`, `Jwt__Audience` | `clinirdv-api` / `clinirdv-bff` par défaut. |
 | `Bff__Cle`, `Bff__ClePrecedente` | Clé partagée avec le BFF (en-tête `X-Cle-Bff`) ; la précédente, pendant une rotation. |
 | `LimiteIp__Requetes`, `LimiteIp__FenetreSecondes` | Limite de la connexion par IP (30 / 300 s par défaut). |
-| `Demo__Activer` | `true` : crée les comptes de démonstration. **Refusé en Production.** |
+| `Demo__Activer` | `true` : crée les données de démonstration et recale les RDV de démo sur la semaine courante. **Refusé au démarrage en Production** (démo hébergée : `ASPNETCORE_ENVIRONMENT=Demo`). Seul critère de `reinitialiser-demo`. |
 | `Migrations__AuDemarrage` | `true` : migre au démarrage (secours). |
 | `Maintenance__Activer` | Nettoyage horaire des sessions et compteurs (vrai par défaut). |
 

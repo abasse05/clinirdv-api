@@ -13,8 +13,9 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace CliniRdv.Tests.Integration;
 
 /// <summary>
-/// Source de RDV en mémoire, à la place de <c>AucunRendezVousPatient</c> : les tests y déposent des RDV pour vérifier
-/// le périmètre d'un médecin, les repères de la liste et l'historique avant que la table des RDV existe.
+/// Source de RDV en mémoire, à la place de la vraie (<c>SourceRendezVousPatientEf</c>) : les tests des patients y déposent
+/// des RDV pour vérifier le périmètre d'un médecin, les repères de la liste et l'historique sans passer par les règles de
+/// prise. La vraie source est testée par <c>RendezVousTests</c>.
 /// </summary>
 public sealed class SourceRendezVousDeTest : ISourceRendezVousPatient
 {

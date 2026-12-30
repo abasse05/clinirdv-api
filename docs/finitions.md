@@ -36,20 +36,41 @@ Fonctions prévues par le cahier des charges (`../../NextJS/clinirdv-web/docs/ap
 
 - **Besoin** : la migration `Lot3Patients` crée :
   - la collation ICU `fr_base` (`fr-u-ks-level1`, non déterministe), pour le tri des patients ;
-  - l’extension `pg_trgm`, pour les index de recherche.
+  - l’extension `pg_trgm`, pour les index de recherche ;
+  - et la migration `Lot4RendezVous`, l’extension `btree_gist`, pour les contraintes d’exclusion des RDV.
 - **Ce qui est vérifié** :
   - PostgreSQL 16 local (Ubuntu) : migration appliquée par le rôle `devapi`, propriétaire de la base ;
   - tests d’intégration : réussis, sur une base locale jetable.
 - **À faire** sur l’hébergeur retenu (`docs/hebergement.md` : `postgres:16-alpine` sur VPS, ou Neon) :
   - vérifier que le serveur est compilé avec ICU : `SELECT count(*) FROM pg_collation WHERE collprovider = 'i';` doit être non nul ;
-  - vérifier que `pg_trgm` est disponible : `SELECT * FROM pg_available_extensions WHERE name = 'pg_trgm';` ;
-  - vérifier que le rôle de l’API peut créer l’extension (propriétaire de la base, ou extension créée d’avance par un administrateur) ;
+  - vérifier que `pg_trgm` et `btree_gist` sont disponibles : `SELECT name FROM pg_available_extensions WHERE name IN ('pg_trgm', 'btree_gist');` ;
+  - vérifier que le rôle de l’API peut créer les extensions (propriétaire de la base, ou extension créée d’avance par un administrateur) ;
   - lancer la commande `migrer` sur une base de préproduction avant la vraie.
 
-## Lot RDV : données de démo à dates relatives
+## Lot déploiement : mode vitrine de la démo
 
-**À livrer avec le lot Rendez-vous.**
+**À décider avant la mise en ligne de la démo du portfolio.**
 
-- **Besoin** : les données de démo (RDV, statistiques) doivent être créées à des dates relatives au jour courant, pour que la démo du portfolio reste vivante.
-- **Contrainte** : l'horloge de l'API reste l'heure réelle (`TimeProvider.System`). On ne fige pas « maintenant » au 7 décembre 2026 comme le front.
-- **À faire** : le seed calcule les dates des RDV de démonstration à partir du jour courant, au lieu de reprendre les dates fixes de `lib/demo.ts`.
+- **Besoin** : réinitialisation complète et nocturne de la démo (comptes et mots de passe de démo, médecins, patients, RDV), et purge des données créées par les visiteurs, pour qu’un visiteur ne puisse pas casser la démo pour le suivant. Le journal d’audit reste en ajout seul (ou est purgé entièrement en mode vitrine, à décider).
+- **Ce qui existe déjà** (lot 4, `docs/hebergement.md`, « Démo hébergée ») :
+  - `reinitialiser-demo` recale les seuls RDV de démo sur la semaine courante, et ne touche jamais aux RDV des visiteurs ;
+  - le seed (`SeedDemo`) recrée les comptes, fiches et dossiers absents, mais ne remet pas d’aplomb ceux qu’un visiteur a modifiés (mot de passe changé, compte désactivé, fiche ou dossier édités).
+- **À faire** :
+  - une commande distincte (par exemple `vitrine-demo`), refusée hors environnement `Demo`, qui remet les comptes, fiches et dossiers de démo dans leur état d’origine (mots de passe compris, sessions révoquées) ;
+  - supprimer les RDV, dossiers, fiches et comptes créés par les visiteurs (tout ce qui n’a pas un identifiant de démo). Ce serait la seule exception à « comptes jamais supprimés », réservée à ce mode, et à écrire noir sur blanc ;
+  - trancher pour le journal d’audit : le garder en ajout seul (il grossit, et ses entrées pointent des éléments disparus), ou le vider entièrement en mode vitrine. Dans ce cas, la règle « aucun code qui supprime une `EntreeAudit` » de CLAUDE.md doit recevoir une exception explicite ;
+  - planification nocturne (cron sur le VPS, *Cron Job* sur Render), dans une seule transaction ;
+  - tests : un visiteur change le mot de passe d’un compte de démo, crée un patient et un RDV ; après la commande, tout est revenu à l’état d’origine.
+
+## Envoi des SMS (rappel de RDV, patient prévenu d’une annulation)
+
+**À livrer avec un fournisseur de SMS.**
+
+- **Règle** (`regles-rendez-vous.md`) : « Rappel SMS demandé » à la prise (rappel la veille) et « Prévenir le patient par SMS » à l’annulation.
+- **Ce qui existe déjà** : `Rdv.RappelSms` et `Rdv.PrevenirPatient` sont enregistrés et journalisés (lot 4). Aucun SMS n’est envoyé.
+- **À faire** :
+  - choisir un fournisseur (Orange SMS API pour la Côte d’Ivoire, Twilio…) ; secrets en variables d’environnement ;
+  - un service hébergé (`BackgroundService`, comme `NettoyageSessions`) qui envoie chaque soir les rappels des RDV planifiés du lendemain, et une file pour les annulations ;
+  - une table des envois (RDV, type, instant, statut, erreur), pour ne jamais envoyer deux fois ; écrite hors de la ligne versionnée du RDV ;
+  - aucun contenu médical dans le SMS (date, heure, clinique, sans le motif) ; aucun numéro dans les logs ;
+  - tests avec un faux fournisseur injecté.

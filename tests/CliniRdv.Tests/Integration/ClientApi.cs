@@ -33,6 +33,10 @@ public sealed class ClientApi(HttpClient http) : IDisposable
     public Task<HttpResponseMessage> EnvoyerAsync(HttpMethod methode, string chemin, object? corps, string? jetonAcces, string? ifMatch) =>
         EnvoyerAsync(methode, chemin, corps is null ? null : JsonContent.Create(corps, options: Json), jetonAcces, ifMatch);
 
+    /// <summary>POST avec corps JSON facultatif et <c>If-Match</c> (mutations des ressources versionnées).</summary>
+    public Task<HttpResponseMessage> PostAsync(string chemin, object? corps, string jetonAcces, string? ifMatch) =>
+        EnvoyerAsync(HttpMethod.Post, chemin, corps, jetonAcces, ifMatch);
+
     public Task<HttpResponseMessage> PatchAsync(string chemin, object? corps, string jetonAcces, string? ifMatch) =>
         EnvoyerAsync(HttpMethod.Patch, chemin, corps, jetonAcces, ifMatch);
 

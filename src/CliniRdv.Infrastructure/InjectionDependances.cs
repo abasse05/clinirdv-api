@@ -6,6 +6,7 @@ using CliniRdv.Infrastructure.Maintenance;
 using CliniRdv.Infrastructure.Medecins;
 using CliniRdv.Infrastructure.Patients;
 using CliniRdv.Infrastructure.Persistance;
+using CliniRdv.Infrastructure.RendezVous;
 using CliniRdv.Infrastructure.Securite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -52,13 +53,14 @@ public static class InjectionDependances
         services.AddScoped<ServiceMedecins>();
         services.AddScoped<ServiceComptes>();
         services.AddScoped<ServicePatients>();
+        services.AddScoped<ServiceRendezVous>();
         services.AddScoped<SeedDemo>();
-        // Point d'extension du lot Rendez-vous : à remplacer par une source qui lit la table des RDV
-        // (voir ISourceRendezVousMedecin). TryAdd : un enregistrement fait avant celui-ci l'emporte.
-        services.TryAddScoped<ISourceRendezVousMedecin, AucunRendezVous>();
-        // Second point d'extension du lot Rendez-vous, côté patients (périmètre du médecin, repères, historique) :
-        // voir ISourceRendezVousPatient.
-        services.TryAddScoped<ISourceRendezVousPatient, AucunRendezVousPatient>();
+        services.AddScoped<ReinitialisationDemo>();
+        // Points d'extension des lots 2 et 3, branchés au lot Rendez-vous : les services des médecins et des patients
+        // demandent une interface, et le conteneur leur donne désormais l'implémentation EF Core (au lieu des listes vides
+        // d'avant). Les services eux-mêmes n'ont pas changé. Un test peut encore en substituer une autre (RemoveAll + Add).
+        services.AddScoped<ISourceRendezVousMedecin, SourceRendezVousMedecinEf>();
+        services.AddScoped<ISourceRendezVousPatient, SourceRendezVousPatientEf>();
 
         services.AddHostedService<NettoyageSessions>();
 

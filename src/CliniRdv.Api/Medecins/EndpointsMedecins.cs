@@ -1,8 +1,10 @@
 using System.Text.Json;
 using CliniRdv.Api.Auth;
 using CliniRdv.Api.Http;
+using CliniRdv.Api.RendezVous;
 using CliniRdv.Domaine.Regles;
 using CliniRdv.Infrastructure.Medecins;
+using CliniRdv.Infrastructure.RendezVous;
 using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace CliniRdv.Api.Medecins;
@@ -24,6 +26,7 @@ public static class EndpointsMedecins
         medecins.MapPost("", CreerAsync).RequireAuthorization(Politiques.Admin);
         medecins.MapPatch("/{id}", ModifierAsync).RequireAuthorization(Politiques.Admin);
         medecins.MapGet("/{id}/a-reprogrammer", AReprogrammerAsync).RequireAuthorization(Politiques.SecretaireOuAdmin);
+        medecins.MapGet("/{id}/creneaux", CreneauxAsync);  // tous les rôles ; un Médecin, sa seule fiche
         return app;
     }
 
@@ -98,6 +101,25 @@ public static class EndpointsMedecins
         return await service.AReprogrammerAsync(medecinId, ct) switch
         {
             ResultatAReprogrammer.Liste l => TypedResults.Ok(RdvAReprogrammerJson.Liste(l.RendezVous)),
+            _ => Introuvable(),
+        };
+    }
+
+    /// <summary>
+    /// GET /medecins/{id}/creneaux?date=AAAA-MM-JJ → 200 CreneauJson[] (grille du jour, libres ou pris, passés compris).
+    /// Ordre : 400 (id, date) → 403 fiche d'un confrère → 404 → 422 <c>creneau-invalide</c> raison <c>medecin-inactif</c>.
+    /// </summary>
+    private static async Task<IResult> CreneauxAsync(string id, HttpContext contexte, ServiceRendezVous service, CancellationToken ct)
+    {
+        if (!ActeurHttp.EssayerLire(contexte, out var acteur)) return Problemes.Resultat(Problemes.SessionExpiree());
+        if (!Guid.TryParse(id, out var medecinId)) return IdInvalide();
+        if (!JourClinique.EssayerLireJourIso(contexte.Request.Query["date"].FirstOrDefault(), out var jour))
+            return Problemes.RequeteInvalide("Le paramètre « date » est obligatoire, au format AAAA-MM-JJ.");
+        return await service.CreneauxAsync(acteur, medecinId, jour, ct) switch
+        {
+            ResultatCreneaux.Liste l => TypedResults.Ok(CreneauJson.Liste(l.Creneaux)),
+            ResultatCreneaux.AccesRefuse => Problemes.HorsPerimetre(),
+            ResultatCreneaux.MedecinInactif => Problemes.CreneauInvalide(RaisonRefus.MedecinInactif),
             _ => Introuvable(),
         };
     }

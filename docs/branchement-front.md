@@ -253,7 +253,7 @@ Journal : « Création de patient » et « Modification de patient », suivies d
 - **Identifiants en GUID**. Les 35 dossiers de démonstration ont des GUID fixes et lisibles : `p-412` → `0193f7a0-0001-7000-8000-000000000412`. Ils passent `RE_ID` du BFF.
 - **`Location`** vaut `/patients/{id}` (même point à brancher qu’au lot 2).
 - **Version** : un nombre en chaîne, comme au lot 2.
-- **Tant que le lot Rendez-vous n’est pas livré** (point d’extension `ISourceRendezVousPatient`) :
+- **Levé au lot 4.** Tant que le lot Rendez-vous n’était pas livré (point d’extension `ISourceRendezVousPatient`) :
   - `dernierRdv` et `prochainRdv` valent `null` ;
   - l’historique est vide et `derniereVisite` vaut `null` ;
   - un Médecin ne voit **aucun** patient : liste vide, et 403 sur toute fiche et tout historique.
@@ -262,10 +262,81 @@ Journal : « Création de patient » et « Modification de patient », suivies d
 - **« Maintenant »** est l’horloge réelle du serveur, pas le 7 décembre 2026 de la démo. `nouveauxCeMois` compte le mois civil en cours : les 7 dossiers de démonstration créés en décembre 2026 ne comptent que ce mois-là.
 - **Numéro de dossier** : avec `Demo__Activer=true`, le premier dossier créé reçoit P-00713, comme dans la démo. Sans démo, la numérotation commence à P-00001. Le départage du tri utilise le numéro entier, ce qui revient au même tant que les numéros ont 5 chiffres.
 - **`doublonsConfirmes`** : comparés comme des GUID (sans tenir compte de la casse). Un identifiant qui n’est pas un GUID est accepté s’il passe `[A-Za-z0-9_-]{1,64}`, mais il ne confirme rien.
-- **Recopie dans les RDV** (`regles-patients.md` § 5) : sans objet tant que les RDV n’existent pas. Le point est noté dans `ISourceRendezVousPatient`.
+- **Recopie dans les RDV** (`regles-patients.md` § 5) : traitée au lot 4, par jointure (voir ses écarts).
 
 ### Points à brancher
 
 - [ ] Aucun changement de forme : les routes BFF relaient déjà `GET`, `POST` et `PATCH`, ainsi que `taille` pour l’historique.
 - [ ] `relais-api.ts` : préfixer `Location` de `/api` (déjà listé au lot 2).
 - [ ] Mode démo : avec `Demo__Activer=true`, les 35 dossiers existent aussi côté API, mais sans RDV (voir les écarts).
+
+## Lot 4 : rendez-vous
+
+Routes relayées telles quelles par `relayerVersApi` (`app/api/rendez-vous/**`), déjà écrites pour le mode réel. Les contrôles du BFF (`protegerRoute`, `ROLES_PRISE_RDV`, `ROLES_STATUT`, id, `If-Match`, `lireDemandeRdv`, `lireDemandeReprogrammation`, plage de dates) restent en place. L’API les refait tous, dans le même ordre et avec les mêmes messages, puis applique les règles de `lib/regles-rdv.ts` et `lib/regles-creneau.ts`.
+
+### Formes JSON
+
+`RendezVous` (liste, fiche, et réponse de toutes les mutations), dans l’ordre des champs de `lib/types.ts`, avec des `null` explicites :
+
+```json
+{
+  "id": "01a2bf22-98b4-7c4e-af64-584be6809d64",
+  "patient": { "id": "0193f7a0-0001-7000-8000-000000000412", "nom": "Kouassi", "prenoms": "Aya", "telephone": "+2250708123456", "sexe": "Femme", "dateNaissance": "1981-03-14" },
+  "medecin": { "id": "0193f7a0-0000-7000-8000-000000000001", "nom": "N’Guessan", "prenoms": "Paul", "specialite": "Médecine générale" },
+  "debut": "2026-12-30T08:30:00Z",
+  "fin": "2026-12-30T09:00:00Z",
+  "motif": "Contrôle tension",
+  "precisions": null,
+  "statut": "Planifie",
+  "motifAnnulation": null,
+  "commentaireAnnulation": null,
+  "rappelSms": true,
+  "creePar": "Yapi Adjoua",
+  "creeLe": "2026-12-29T00:10:45Z",
+  "arriveLe": null,
+  "version": "16383"
+}
+```
+
+- `Creneau` : `{ "debut": "…Z", "fin": "…Z", "disponible": true }`.
+- **409 `creneau-pris`** : extension `creneauxProposes`, les 3 prochains créneaux libres du même médecin (`Creneau[]`, au plus 3, jamais passés ni au-delà de 90 jours).
+- **409 `etat-incompatible`** et **422 `creneau-invalide`** : extension `raison`, une valeur de `RAISONS_REFUS`, et le `detail` de `MESSAGES_REFUS`.
+- **400 de la prise et de la reprogrammation** : titre « Requête invalide », `errors.{champ}` (patientId, medecinId, debut, motif, precisions, rappelSms, dans cet ordre), et un `detail` qui met les messages bout à bout, comme `demandeInvalide`.
+
+### Routes
+
+| Route | Rôles | Réponses |
+|---|---|---|
+| `GET /rendez-vous?du=&au=[&medecinId=]` | tous | 200 `RendezVous[]` (début dans la plage, tous statuts, tri par début puis id) · 400 (dates, du > au, plus de 31 jours, medecinId) · 403 Médecin : `medecinId` d’un confrère, ou compte sans fiche. Sans `medecinId`, un Médecin reçoit les siens. |
+| `GET /rendez-vous/{id}` | tous | 200 + `ETag` · 400 id → 404 → 403 (RDV d’un confrère). |
+| `POST /rendez-vous` | Secrétaire, Admin | 201 + `ETag` + `Location` · 400 (`errors`, puis « Ce patient n’existe pas. », « Ce médecin n’existe pas. ») → 422 `creneau-invalide` → 409 `creneau-pris` (journalisé « Conflit de créneau ») → 409 `patient-indisponible`. Médecin : 403 avant tout 400. |
+| `PATCH /rendez-vous/{id}/creneau` | Secrétaire, Admin | `{ debut }`, `If-Match` · 200 + `ETag` · 400 (id, If-Match, debut) → 404 → 409 `version-perimee` → 409 `etat-incompatible` (`statut-non-planifie`, `rdv-commence`, `patient-arrive`) → 422 (`creneau-identique`, puis les règles de la prise) → 409 `creneau-pris` / `patient-indisponible`. |
+| `POST` / `DELETE /rendez-vous/{id}/arrivee` | Secrétaire, Admin | sans corps, `If-Match` · 200 + `ETag` · 400 → 404 → 409 version → 409 (`statut-non-planifie`, `pas-aujourdhui`, `deja-arrive`, `non-arrive`). |
+| `POST /rendez-vous/{id}/statut` | tous (Médecin : les siens) | `{ statut: "Honore" \| "Absent" }`, `If-Match` · 200 + `ETag` · 400 → 404 → 403 → 409 version → 409 (`statut-non-planifie`, `pas-commence`, `patient-arrive`). |
+| `POST /rendez-vous/{id}/annulation` | tous (Médecin : les siens) | `{ motif, commentaire?, prevenirPatient? }`, `If-Match` · 200 + `ETag` · mêmes codes ; 409 (`statut-non-planifie`, `rdv-termine`, `patient-arrive`). |
+| `POST /rendez-vous/{id}/restauration` | tous (Médecin : les siens) | sans corps, `If-Match` = version rendue par le changement de statut · 200 + `ETag` · 409 (`aucun-changement`, `restauration-autre-auteur`, `restauration-expiree`, `creneau-repris`), ou 409 `patient-indisponible` si le patient a repris ce moment ailleurs. |
+| `GET /medecins/{id}/creneaux?date=AAAA-MM-JJ` | tous (Médecin : sa fiche) | 200 `Creneau[]` (la grille du jour, libres ou pris, passés compris ; `[]` le dimanche) · 400 (id, date) → 403 → 404 → 422 `creneau-invalide` raison `medecin-inactif`. |
+
+Journal, au caractère près comme le magasin de démo :
+- actions « Création de RDV », « Reprogrammation de RDV », « Arrivée du patient », « Arrivée annulée », « Statut → Honoré », « Statut → Absent », « Annulation du RDV » (type `Annulation`), « Changement de statut annulé » ;
+- « Conflit de créneau » (type `Conflit`, libellé « mar. 8 déc. 10h00 déjà pris · Dr N’Guessan Paul », sans donnée patient) ;
+- libellé d’entité « Kouassi Aya · mer. 30 déc. 08h30 ».
+
+Les lectures et les refus (400, 403, 409, 422) ne sont pas journalisés, sauf le conflit de créneau.
+
+### Écarts avec le magasin de démo du front
+
+- **Route des créneaux sans client BFF** : `lib/types.ts` annonce `GET /api/medecins/{id}/creneaux?date=…`, mais aucune route BFF ne la sert aujourd’hui. L’API la fournit ; la brancher est facultatif.
+- **Identifiants en GUID**. Les 381 RDV de démo ont des GUID fixes et lisibles : `r-g063` → `0193f7a0-0002-7000-8000-000067303633` (le suffixe en hexadécimal ASCII). Ils passent `RE_ID`. Un `patientId` ou `medecinId` qui n’est pas un GUID (`p-087`) est « manquant ou invalide » (400).
+- **Instants à la seconde**, sans millièmes (`2026-12-30T08:30:00Z`). L’API accepte en entrée les millièmes et la forme sans secondes, comme `estInstantIso`.
+- **Identité du patient et du médecin** (`regles-patients.md` § 5, `regles-medecins.md` § 6) : pas de recopie dans la ligne du RDV. Les lectures joignent le dossier et la fiche : un changement de nom ou de téléphone est visible aussitôt dans tous les RDV, **sans changer leur version** (aucun formulaire de RDV ouvert n’est périmé). C’est ce que fait la démo, où le RDV pointe le patient.
+- **SMS** : `rappelSms` et `prevenirPatient` sont enregistrés et journalisés, mais aucun SMS n’est envoyé (`docs/finitions.md`). `prevenirPatient` n’est pas dans la forme `RendezVous`, comme dans `lib/types.ts`.
+- **« Maintenant »** est l’horloge réelle. Avec `Demo__Activer=true`, les RDV de démo sont recalés sur la semaine courante (même jour de la semaine, même heure qu’autour du lundi 7 décembre 2026), et leurs statuts sont remis en accord avec l’heure réelle. Voir `docs/hebergement.md` (« Démo hébergée »).
+- **Restauration** : le changement mémorisé vit dans une table à part (`changements_statut_rdv`), avec la version du RDV juste après le changement. Il est oublié à la restauration, ou remplacé par le changement suivant, ou supprimé par le recalage de la démo.
+
+### Points à brancher
+
+- [ ] Aucun changement de forme : les routes BFF relaient déjà toutes ces routes en mode réel.
+- [ ] `relais-api.ts` : préfixer `Location` de `/api` (déjà listé au lot 2).
+- [ ] Facultatif : une route BFF `GET /api/medecins/[id]/creneaux` qui relaie `GET /medecins/{id}/creneaux?date=`.
+- [ ] Mode démo : avec `Demo__Activer=true`, les 381 RDV existent aussi côté API, calés sur la semaine courante.
